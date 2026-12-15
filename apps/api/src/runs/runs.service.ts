@@ -1,3 +1,14 @@
+// =============================================================================
+// runs.service.ts - every job ABA gives to Hermes, from start to finish.
+// There are four kinds of job: generate the app from a prompt, edit one
+// element, publish to the droplet, and roll back. Each one:
+//   1. saves a Run row (status "queued") and refuses if the project is busy,
+//   2. sends the task to Hermes and marks the run "running",
+//   3. forwards Hermes' live events to the browser,
+//   4. when Hermes finishes, checks the result itself and saves it
+//      (a new version, an edited element, or the live address),
+//   5. marks the run "completed", "failed" or "timeout" (10 minute limit).
+// =============================================================================
 import {
   BadRequestException,
   ConflictException,
@@ -10,14 +21,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Observable, ReplaySubject } from 'rxjs';
 import { simpleGit } from 'simple-git';
-import { EditError, extractElement, parseEditReply, replaceElement } from '../edits/html-edits.js';
+import { EditError, extractElement, parseEditReply, replaceElement } from '../edits/edit-html.js';
 import type { Project } from '../generated/prisma/client.js';
 import { HermesClient, type HermesEvent } from '../hermes/hermes.client.js';
-import { describeUserImages } from '../images/images.store.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { describeUserImages } from '../images/image-files.js';
+import { DatabaseService } from '../database/database.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
-import { hermesPath, hostPath, isUuid } from '../projects/workspace.js';
+import { hermesPath, hostPath, isUuid } from '../projects/project-folders.js';
 import { VersionsService, type VersionInfo } from '../versions/versions.service.js';
+
+// ----- Run states and events -----
 
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'timeout';
 const ACTIVE: RunStatus[] = ['queued', 'running'];
@@ -33,6 +46,9 @@ export interface RunEvent {
   at: number;
 }
 
+// ----- Messages shown to the user -----
+
+/** Plain-language messages for every way a run can fail. */
 export const FRIENDLY = {
   unavailable: "The AI builder isn't running right now. Please try again in a minute.",
   timeout: 'This took longer than 10 minutes, so it was stopped. Please try a smaller request.',
@@ -41,6 +57,8 @@ export const FRIENDLY = {
   badEdit: "The AI's answer could not be used, so nothing was changed. Please try again or describe the change differently.",
   notLive: 'The page could not be confirmed live on the server, so it was not marked as published.',
 };
+
+// ----- What Hermes is asked to do (the text sent for each kind of job) -----
 
 /** Where published apps are served (the management droplet's Nginx, Step 2). */
 export function publishBase(): string {
@@ -51,10 +69,12 @@ export function publishBase(): string {
 export function publishInput(folder: string, slug: string): string {
   return `Use the aba-publish skill. Workspace: ${hermesPath(folder)}. Slug: ${slug}.`;
 }
+/** What Hermes is asked to do to roll back to the previous release. */
 export function rollbackInput(slug: string): string {
   return `Use the aba-rollback skill. Slug: ${slug}.`;
 }
 
+// Extra rules for publish and rollback: Hermes must not touch the project's files.
 const RELEASE_INSTRUCTIONS =
   'Follow the skill exactly. Do not create, change or delete any files in the workspace. Finish with one short sentence for a non-technical user.';
 
@@ -78,9 +98,13 @@ export function editInput(elementHtml: string, stylesCss: string, request: strin
   ].join('\n');
 }
 
+// Extra rules for an element edit: Hermes only answers with JSON; the API writes the files.
 const EDIT_INSTRUCTIONS =
   'This is an edit of one element. Do not create, change or delete any files. Reply only with the JSON object.';
 
+// ----- Internal types and helpers -----
+
+/** A run that is still in memory: its project and the events sent so far (replayed to late viewers). */
 interface LiveRun {
   projectId: string;
   events: ReplaySubject<RunEvent>;
@@ -95,11 +119,13 @@ interface Job {
   finish: (runId: string, live: LiveRun, output: string, summary: string | undefined) => Promise<void>;
 }
 
+/** A Hermes field as text (cut to `max` characters), or undefined if it is not text. */
 function str(v: unknown, max = 2000): string | undefined {
   if (typeof v === 'string' && v.length) return v.length > max ? v.slice(0, max) + '…' : v;
   return undefined;
 }
 
+/** Text squeezed to one line of at most `max` characters, for status messages. */
 const short = (s: string, max = 60) => {
   const one = s.trim().replace(/\s+/g, ' ');
   return one.length > max ? one.slice(0, max - 1) + '…' : one;
@@ -108,28 +134,31 @@ const short = (s: string, max = 60) => {
 @Injectable()
 export class RunsService implements OnModuleInit {
   private readonly logger = new Logger(RunsService.name);
-  private readonly live = new Map<string, LiveRun>();
+  private readonly live = new Map<string, LiveRun>(); // run id -> live run
   private readonly starting = new Set<string>(); // projects with a start in progress
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly database: DatabaseService,
     private readonly projects: ProjectsService,
     private readonly hermes: HermesClient,
     private readonly versions: VersionsService,
   ) {}
 
+  /** The time limit for one run: 10 minutes unless RUN_TIMEOUT_MS says otherwise. */
   private get timeoutMs(): number {
     return Number(process.env.RUN_TIMEOUT_MS ?? 10 * 60 * 1000);
   }
 
   /** Runs left "active" by a previous API process can never finish; mark them failed. */
   async onModuleInit(): Promise<void> {
-    const { count } = await this.prisma.run.updateMany({
+    const { count } = await this.database.run.updateMany({
       where: { status: { in: ACTIVE } },
       data: { status: 'failed' },
     });
     if (count) this.logger.warn(`Marked ${count} interrupted run(s) as failed`);
   }
+
+  // ----- Starting the four kinds of job -----
 
   /** Build (or rebuild) the app from a prompt. Answers at once; Hermes runs in the background. */
   async start(userId: string, projectId: string, prompt: string): Promise<{ runId: string }> {
@@ -172,7 +201,7 @@ export class RunsService implements OnModuleInit {
   async startPublish(userId: string, projectId: string, slug: string): Promise<{ runId: string }> {
     const project = await this.projects.getOwned(userId, projectId);
     await this.projects.assertIdle(project.id, 'published');
-    const taken = await this.prisma.project.findFirst({ where: { slug, NOT: { id: project.id } } });
+    const taken = await this.database.project.findFirst({ where: { slug, NOT: { id: project.id } } });
     if (taken) throw new ConflictException('That address is already used by another project. Please choose another.');
     const page = await readFile(path.join(hostPath(project.folder), 'index.html'), 'utf8').catch(() => null);
     if (page === null) throw new BadRequestException('Build the app first, then publish it.');
@@ -197,10 +226,12 @@ export class RunsService implements OnModuleInit {
     }));
   }
 
+  // ----- Live progress for the browser -----
+
   /** The run's events for its owner: everything so far, then live ones. */
   async events(userId: string, runId: string): Promise<Observable<RunEvent>> {
     if (!isUuid(runId)) throw new NotFoundException('Run not found');
-    const run = await this.prisma.run.findFirst({
+    const run = await this.database.run.findFirst({
       where: { id: runId, project: { ownerId: userId } },
     });
     if (!run) throw new NotFoundException('Run not found');
@@ -213,6 +244,8 @@ export class RunsService implements OnModuleInit {
     });
   }
 
+  // ----- Running a job (shared by all four kinds) -----
+
   /** Saves the run (409 if the project is busy) and follows the Hermes job in the background. */
   private async launch(
     project: Project,
@@ -222,11 +255,11 @@ export class RunsService implements OnModuleInit {
     if (this.starting.has(project.id)) throw this.busy();
     this.starting.add(project.id);
     try {
-      const busy = await this.prisma.run.findFirst({
+      const busy = await this.database.run.findFirst({
         where: { projectId: project.id, status: { in: ACTIVE } },
       });
       if (busy) throw this.busy();
-      const run = await this.prisma.run.create({
+      const run = await this.database.run.create({
         data: { projectId: project.id, prompt, status: 'queued' },
       });
       const live: LiveRun = { projectId: project.id, events: new ReplaySubject<RunEvent>(500) };
@@ -239,16 +272,19 @@ export class RunsService implements OnModuleInit {
     }
   }
 
+  /** The "already being built" error. */
   private busy(): ConflictException {
     return new ConflictException('This project is already being built. Please wait for it to finish.');
   }
 
+  /** Sends one event to everyone watching this run, stamped with the time. */
   private emit(live: LiveRun, e: Omit<RunEvent, 'at'>): void {
     live.events.next({ ...e, at: Date.now() });
   }
 
+  /** Saves the new status in the database and tells the browser; a final status closes the stream. */
   private async setStatus(runId: string, live: LiveRun, status: RunStatus, text?: string) {
-    await this.prisma.run.update({ where: { id: runId }, data: { status } });
+    await this.database.run.update({ where: { id: runId }, data: { status } });
     this.emit(live, { type: 'run.status', status, text });
     if (FINAL.has(status)) {
       live.events.complete();
@@ -257,7 +293,9 @@ export class RunsService implements OnModuleInit {
     }
   }
 
+  /** Starts the job on Hermes, reads its events until it ends or times out, then finishes it. */
   private async follow(runId: string, live: LiveRun, job: Job) {
+    // 1. Ask Hermes to start.
     let hermesRunId: string;
     try {
       hermesRunId = await this.hermes.startRun(job.input, job.instructions, job.sessionId);
@@ -266,9 +304,10 @@ export class RunsService implements OnModuleInit {
       await this.setStatus(runId, live, 'failed', FRIENDLY.unavailable);
       return;
     }
-    await this.prisma.run.update({ where: { id: runId }, data: { hermesRunId, status: 'running' } });
+    await this.database.run.update({ where: { id: runId }, data: { hermesRunId, status: 'running' } });
     this.emit(live, { type: 'run.status', status: 'running', text: 'The AI builder started working.' });
 
+    // 2. Start the time limit: when it runs out, stop Hermes and stop listening.
     const abort = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -278,6 +317,7 @@ export class RunsService implements OnModuleInit {
     }, this.timeoutMs);
     timer.unref();
 
+    // 3. Forward Hermes' events until one of them says the run is over.
     let outcome: { status: RunStatus; text?: string; output: string } | undefined;
     try {
       for await (const e of this.hermes.events(hermesRunId, abort.signal)) {
@@ -291,13 +331,16 @@ export class RunsService implements OnModuleInit {
       abort.abort();
     }
 
+    // 4. Decide the result: timed out, finished (let the job check and save it), failed, or vanished.
     if (timedOut) await this.setStatus(runId, live, 'timeout', FRIENDLY.timeout);
     else if (outcome?.status === 'completed') await job.finish(runId, live, outcome.output, outcome.text);
     else if (outcome) await this.setStatus(runId, live, outcome.status, outcome.text);
     else await this.setStatus(runId, live, 'failed', FRIENDLY.failed);
   }
 
-  /** After a build: tidy, commit and record the result as a new version, then report it. */
+  // ----- Finishing each kind of job -----
+
+  /** After a build: clean the HTML, commit and record the result as a new version, then report it. */
   private async finishGeneration(
     runId: string,
     project: Project,
@@ -382,7 +425,7 @@ export class RunsService implements OnModuleInit {
       await this.setStatus(runId, live, 'failed', why);
       return;
     }
-    await this.prisma.project.update({
+    await this.database.project.update({
       where: { id: project.id },
       data: { slug, liveUrl: url, publishedAt: new Date() },
     });
@@ -403,10 +446,12 @@ export class RunsService implements OnModuleInit {
       await this.setStatus(runId, live, 'failed', short(output, 400));
       return;
     }
-    await this.prisma.project.update({ where: { id: project.id }, data: { publishedAt: new Date() } });
+    await this.database.project.update({ where: { id: project.id }, data: { publishedAt: new Date() } });
     this.emit(live, { type: 'published', text: url });
     await this.setStatus(runId, live, 'completed', `The previous version is live again at ${url}`);
   }
+
+  // ----- Reading one Hermes event -----
 
   /** Forwards one Hermes event; returns the outcome when the run is over. */
   private async handle(

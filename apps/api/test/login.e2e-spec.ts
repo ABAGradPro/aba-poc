@@ -4,13 +4,13 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { configureApp } from '../src/app-setup.js';
+import { DatabaseService } from '../src/database/database.service.js';
 
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   const username = `e2e-${Date.now()}`;
   const password = 'a long password';
 
@@ -21,11 +21,11 @@ describe('Auth (e2e)', () => {
     app = moduleRef.createNestApplication();
     configureApp(app);
     await app.init();
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
   });
 
@@ -86,7 +86,7 @@ describe('Auth (e2e)', () => {
   });
 
   it('stores an Argon2id hash in the database', async () => {
-    const row = await prisma.user.findUnique({ where: { username } });
+    const row = await database.user.findUnique({ where: { username } });
     expect(row?.passwordHash.startsWith('$argon2id$')).toBe(true);
   });
 

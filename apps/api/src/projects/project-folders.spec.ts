@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { folderFor, hermesPath, hostPath, isFolderName, isUuid, trashRoot, workspacesRoot } from './workspace.js';
+import { folderFor, hermesPath, hostPath, isFolderName, isUuid, trashRoot, workspacesRoot } from './project-folders.js';
 
 describe('workspace paths', () => {
   const id = 'd5de03ae-4617-425e-a0df-38b0c5a879f1';

@@ -1,6 +1,11 @@
+// =============================================================================
+// HistoryPanel.tsx - the History panel: the last three versions of the project,
+// each with a Restore button, and the "Are you sure?" dialog for restoring.
+// =============================================================================
 import { useEffect, useId, useRef, useState } from 'react'
-import { api, ApiError, type Version } from './api'
+import { api, ApiError, type Version } from './server-requests'
 
+// A friendly name for each kind of version.
 const KIND_LABEL: Record<string, string> = {
   generate: 'Build',
   edit: 'Edit',
@@ -9,6 +14,7 @@ const KIND_LABEL: Record<string, string> = {
   restore: 'Restore',
 }
 
+// A short date and time, e.g. "16 Dec, 1:05 pm".
 const time = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { hour12: true, day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
 
@@ -83,6 +89,9 @@ export function HistoryPanel({
   )
 }
 
+// ----- Restore confirmation dialog -----
+
+/** Asks before restoring; the restore itself becomes a new version, so it can be undone. */
 function RestoreDialog({
   projectId,
   version,
@@ -101,10 +110,12 @@ function RestoreDialog({
   const [busy, setBusy] = useState(false)
   const id = useId()
 
+  // Open the dialog as soon as it appears.
   useEffect(() => {
     ref.current?.showModal()
   }, [])
 
+  /** Restore pressed: ask the API, then report the new version. */
   async function confirm() {
     setBusy(true)
     setError('')

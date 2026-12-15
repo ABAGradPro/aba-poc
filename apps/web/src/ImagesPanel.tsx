@@ -1,5 +1,10 @@
+// =============================================================================
+// ImagesPanel.tsx - the Images panel: upload the user's own images, describe
+// them for the AI builder, remove them, and see the stock photos it used.
+// The limits here match the API's (5 MB per image, 12 own images).
+// =============================================================================
 import { useId, useState, type ChangeEvent, type RefObject } from 'react'
-import { api, ApiError, PREVIEW_ORIGIN, type ProjectImage } from './api'
+import { api, ApiError, PREVIEW_ORIGIN, type ProjectImage } from './server-requests'
 
 const MAX_BYTES = 5 * 1024 * 1024
 const MAX_OWN = 12
@@ -28,10 +33,12 @@ export function ImagesPanel({
   const own = images.filter((i) => !i.stock)
   const stock = images.filter((i) => i.stock)
 
+  /** Asks the API for the current list again. */
   async function reload() {
     onChange(await api.images(projectId))
   }
 
+  /** Uploads the picked files one by one, skipping any that are too big or over the limit. */
   async function add(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? [])
     e.target.value = '' // picking the same file again should work
@@ -60,6 +67,7 @@ export function ImagesPanel({
     }
   }
 
+  /** Runs a change (describe or remove), shows any error, then reloads the list. */
   async function act(change: () => Promise<unknown>) {
     setError('')
     setBusy(true)

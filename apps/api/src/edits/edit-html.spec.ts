@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { applyOffset, EditError, extractElement, moveElement, parseEditReply, replaceElement } from './html-edits.js';
+import { applyOffset, EditError, extractElement, moveElement, parseEditReply, replaceElement } from './edit-html.js';
 
 const PAGE =
   '<!DOCTYPE html><html><head><link rel="stylesheet" href="styles.css"></head><body>' +

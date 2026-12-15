@@ -1,3 +1,9 @@
+// =============================================================================
+// edit-html.ts - precise changes to the page's HTML and CSS.
+// Each function finds an element by its data-aba-id and changes only that
+// element: read it, replace it with Hermes' new version, move it, or nudge it.
+// It also checks Hermes' answer before anything is written.
+// =============================================================================
 import * as cheerio from 'cheerio';
 
 /** Element ids as ABA writes them (data-aba-id): letters, digits, "_" and "-". */
@@ -6,10 +12,14 @@ export const ELEMENT_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 /** A problem the user should see, e.g. "That element no longer exists". */
 export class EditError extends Error {}
 
+// ----- Finding elements -----
+
+/** Parses HTML so it can be searched and changed. */
 function load(html: string) {
   return cheerio.load(html);
 }
 
+/** The element with this data-aba-id (the id is checked first, so it cannot break the selector). */
 function byId($: cheerio.CheerioAPI, id: string) {
   if (!ELEMENT_ID_RE.test(id)) throw new EditError('That is not a valid element id.');
   return $(`[data-aba-id="${id}"]`).first();
@@ -22,11 +32,14 @@ export function extractElement(html: string, id: string): string | null {
   return el.length ? $.html(el) : null;
 }
 
+// ----- Prompt edit (with Hermes) -----
+
 /**
  * Checks Hermes' answer for aba-edit-element: one JSON object {"html", "css"} whose html is
  * exactly one root element that keeps the same data-aba-id. A stray ```json fence is removed.
  */
 export function parseEditReply(reply: string, id: string): { html: string; css: string } {
+  // 1. Find the JSON object in the answer.
   const text = reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
@@ -41,6 +54,7 @@ export function parseEditReply(reply: string, id: string): { html: string; css: 
   if (typeof html !== 'string' || !html.trim()) throw new EditError('The answer had no "html".');
   if (css !== undefined && typeof css !== 'string') throw new EditError('"css" was not text.');
 
+  // 2. The html must be exactly one element, keep its id, and add no scripts or frames.
   const $ = cheerio.load(html, null, false);
   const roots = $.root()
     .contents()
@@ -65,6 +79,8 @@ export function replaceElement(pageHtml: string, id: string, newHtml: string): s
   el.replaceWith(newHtml);
   return $.html();
 }
+
+// ----- Drag (no AI) -----
 
 /**
  * Moves one element: into `parentId` (null = <body>), before `beforeId` (null = at the end).
@@ -95,6 +111,9 @@ export function moveElement(
   return $.html();
 }
 
+// ----- Alt-drag nudge (no AI) -----
+
+/** The one CSS rule that shifts an element by `left` and `top` pixels. */
 const offsetLine = (id: string, left: number, top: number) =>
   `[data-aba-id="${id}"] { position: relative; left: ${left}px; top: ${top}px; }`;
 

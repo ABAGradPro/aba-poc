@@ -1,12 +1,23 @@
+// =============================================================================
+// schema.prisma - the database tables of ABA (PostgreSQL).
+// Each "model" below is one table. To change a table: edit this file, then run
+//   pnpm --filter api exec prisma migrate dev --name <what-changed>
+// which writes the SQL into database/migrations/ and applies it.
+// Other laptops then run `prisma migrate deploy` to get the same change.
+// =============================================================================
+
+// ----- Code generation: builds the TypeScript client in src/generated/prisma -----
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
 }
 
+// ----- Database: PostgreSQL; the address is DATABASE_URL (see prisma.config.ts) -----
 datasource db {
   provider = "postgresql"
 }
 
+// ----- User: one account. The password is stored only as an argon2id hash. -----
 model User {
   id           String    @id @default(uuid()) @db.Uuid
   username     String    @unique
@@ -15,6 +26,7 @@ model User {
   projects     Project[]
 }
 
+// ----- Project: one website a user is building. Deleting the user deletes their projects. -----
 model Project {
   id        String    @id @default(uuid()) @db.Uuid
   name      String
@@ -34,6 +46,7 @@ model Project {
   @@index([ownerId])
 }
 
+// ----- Version: one saved state of a project (a git commit). Only the newest 3 rows are kept. -----
 model Version {
   id        String   @id @default(uuid()) @db.Uuid
   projectId String   @db.Uuid
@@ -41,7 +54,7 @@ model Version {
   /// 1, 2, 3, ... per project. Stays the same when older rows are trimmed (only the newest 3 are kept).
   number    Int
   commitSha String
-  kind      String
+  kind      String // generate, edit, move, offset or restore
   summary   String
   createdAt DateTime @default(now())
 
@@ -49,18 +62,20 @@ model Version {
   @@index([projectId, createdAt])
 }
 
+// ----- Run: one job given to Hermes (generate, edit, publish or rollback). -----
 model Run {
   id          String   @id @default(uuid()) @db.Uuid
   projectId   String   @db.Uuid
   project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  hermesRunId String?
+  hermesRunId String?  // Hermes' own id for the run, set once Hermes accepts it
   prompt      String
-  status      String
+  status      String   // queued, running, completed, failed or timeout
   createdAt   DateTime @default(now())
 
   @@index([projectId, createdAt])
 }
 
+// ----- Message: a contact-form message from a visitor of a generated site. -----
 /// What a visitor sent through a contact form of the project's preview.
 model Message {
   id        String   @id @default(uuid()) @db.Uuid

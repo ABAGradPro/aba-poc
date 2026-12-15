@@ -10,7 +10,7 @@ import 'dotenv/config';
 import { existsSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import pg from 'pg';
-import { folderFor, hostPath } from '../src/projects/workspace.ts';
+import { folderFor, hostPath } from '../src/projects/project-folders.ts';
 
 const apply = process.argv.includes('--apply');
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });

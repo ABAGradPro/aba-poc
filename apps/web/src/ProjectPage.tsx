@@ -1,3 +1,10 @@
+// =============================================================================
+// ProjectPage.tsx - the main screen for one project.
+// Left side: the prompt box ("Build it"), Images, Progress, Publish, History
+// and Messages panels. Right side: the live preview of the site in an iframe,
+// with Edit mode (click an element to change it, drag to move, Alt-drag to nudge).
+// It follows every build/edit/publish run live and shows its progress.
+// =============================================================================
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   api,
@@ -10,8 +17,8 @@ import {
   type RunStatus,
   type User,
   type Version,
-} from './api'
-import { formatDate } from './format'
+} from './server-requests'
+import { formatDate } from './format-date'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Pencil } from './icons'
 import { EditPopover, type Selection } from './EditPopover'
 import { HistoryPanel } from './HistoryPanel'
@@ -29,12 +36,14 @@ interface Props {
   onRenamed: (project: Project) => void
 }
 
+/** One line in the Progress panel. */
 interface Step {
   key: number
   text: string
   kind: 'info' | 'tool' | 'message' | 'done' | 'error'
 }
 
+// A run in one of these states is over.
 const FINAL: RunStatus[] = ['completed', 'failed', 'timeout']
 
 /** Turns raw run events into short lines a non-technical user can follow. */
@@ -62,6 +71,7 @@ function describe(e: RunEvent): Omit<Step, 'key'> | null {
 }
 
 export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Props) {
+  // ----- Screen state -----
   const [prompt, setPrompt] = useState('')
   const [steps, setSteps] = useState<Step[]>([])
   const [message, setMessage] = useState('')
@@ -84,7 +94,10 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
   const stop = useRef<() => void>(() => undefined)
   const id = useId()
 
+  // Stop listening to a run when the user leaves the page.
   useEffect(() => () => stop.current(), [])
+
+  // ----- Load versions and images -----
 
   // Show the newest saved version when the page opens, and keep the History list in step
   // with every new version (builds, prompt edits, drags and restores all create one).
@@ -106,6 +119,8 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
       .then(setImages)
       .catch(() => setImages([]))
   }, [project.id, version?.commitSha])
+
+  // ----- Following a run -----
 
   /** Follows a run (a build, a prompt edit, a publish or a roll back) and shows its progress. */
   function follow(runId: string, onFinished?: () => void) {
@@ -146,11 +161,14 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
     }
   }
 
+  /** Clears the Progress panel before a new run. */
   function resetProgress() {
     setError('')
     setSteps([])
     setMessage('')
   }
+
+  // ----- Building from the prompt -----
 
   // ABA asks once per project, before the first build without own images, whether to add some.
   const askedKey = `aba:asked-images:${project.id}`
@@ -169,6 +187,7 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
     }
   }
 
+  /** "Build it" pressed: ask about own images first if needed, otherwise build. */
   function start(e: FormEvent) {
     e.preventDefault()
     if (!images.some((i) => !i.stock) && !alreadyAsked()) {
@@ -178,6 +197,7 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
     void build()
   }
 
+  /** Starts a build run and follows it. */
   async function build() {
     setAskImages(false)
     markAsked()
@@ -188,6 +208,8 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
       setError(err instanceof ApiError ? err.message : 'Could not reach the server.')
     }
   }
+
+  // ----- Editing in the preview -----
 
   /** Click-to-edit: change the selected element by prompt (Hermes, aba-edit-element). */
   async function applyEdit(request: string) {
@@ -250,7 +272,9 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
     return () => window.removeEventListener('message', onMessage)
   })
 
+  // Edit mode is only active while nothing else is changing the page.
   const editActive = editOn && !running && !editBusy
+  /** Tells the edit-mode script inside the preview to turn on or off. */
   function sendEdit() {
     frame.current?.contentWindow?.postMessage({ type: 'aba:edit', on: editActive }, new URL(PREVIEW_ORIGIN).origin)
   }
@@ -266,10 +290,12 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
   // that was open (#/about) is kept, so an edit does not jump back to the home page.
   const previewUrl = version ? `${PREVIEW_ORIGIN}/p/${project.id}/?v=${version.commitSha.slice(0, 12)}${route}` : ''
 
+  // ----- The screen -----
   return (
     <div className="page">
       <TopBar user={user} onLogout={onLogout} />
       <main className="container workspace">
+        {/* Back link, project name, rename and delete */}
         <div className="stack-8">
           <button type="button" className="btn-link back" onClick={onBack}>
             <ArrowLeft size={16} />
@@ -296,6 +322,7 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
         </div>
 
         <div className="split">
+          {/* ----- Left side: prompt and panels ----- */}
           <div className="stack-24 split-left">
             <form className="panel stack-form" onSubmit={start}>
               <div className="field">
@@ -399,6 +426,7 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
             <MessagesPanel projectId={project.id} />
           </div>
 
+          {/* ----- Right side: the live preview ----- */}
           <section aria-labelledby={`${id}-preview`} className="panel preview-panel">
             <div className="preview-head">
               <div className="stack-4">

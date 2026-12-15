@@ -8,16 +8,16 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
+import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FRIENDLY } from '../src/runs/runs.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Generation, versions and preview (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   let preview: string;
   let cookie: string;
@@ -52,7 +52,7 @@ describe('Generation, versions and preview (e2e)', () => {
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     preview = app.get(PreviewServer).url;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     const creds = { username: `e2e-preview-${Date.now()}`, password: 'a long password' };
     await fetch(`${base}/api/auth/register`, { ...json(creds), headers: { 'Content-Type': 'application/json' } });
     const login = await fetch(`${base}/api/auth/login`, {
@@ -63,7 +63,7 @@ describe('Generation, versions and preview (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     rmSync(ws, { recursive: true, force: true });
@@ -106,7 +106,7 @@ describe('Generation, versions and preview (e2e)', () => {
     hermes.script = 'nopage';
     const { project, events } = await generate('Something vague');
     expect(events.at(-1)).toMatchObject({ status: 'failed', text: FRIENDLY.noPage });
-    expect(await prisma.version.count({ where: { projectId: project.id } })).toBe(0);
+    expect(await database.version.count({ where: { projectId: project.id } })).toBe(0);
   });
 
   it('serves the project on the preview origin with the edit-mode script added', async () => {

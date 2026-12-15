@@ -1,9 +1,14 @@
+// =============================================================================
+// images.service.ts - adds, describes and removes a project's images.
+// Checks ownership and the busy state, then uses image-files.ts to do the
+// file work, and commits each change to the project's git history.
+// =============================================================================
 import { BadRequestException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import { ProjectsService } from '../projects/projects.service.js';
-import { hostPath } from '../projects/workspace.js';
+import { hostPath } from '../projects/project-folders.js';
 import {
   IMAGE_FILE_RE,
   MAX_CAPTION,
@@ -15,7 +20,7 @@ import {
   sniffImage,
   writeCaptions,
   type ProjectImage,
-} from './images.store.js';
+} from './image-files.js';
 
 /**
  * A project's images: the user's own uploads and the stock photos Hermes fetched.
@@ -25,6 +30,7 @@ import {
 export class ImagesService {
   constructor(private readonly projects: ProjectsService) {}
 
+  /** Every image in the project, for its owner. */
   async list(userId: string, projectId: string): Promise<ProjectImage[]> {
     const project = await this.projects.getOwned(userId, projectId);
     return listImages(hostPath(project.folder));
@@ -38,6 +44,7 @@ export class ImagesService {
     const type = sniffImage(data);
     if (!type) throw new BadRequestException('Only JPG, PNG, WebP and GIF images can be added.');
 
+    // Pick a free file name: "shop-front.jpg", then "shop-front-2.jpg", ...
     const dir = hostPath(project.folder);
     const existing = await listImages(dir);
     const captions = await readCaptions(dir);
@@ -49,6 +56,7 @@ export class ImagesService {
     let file = `${base}.${type}`;
     for (let n = 2; taken.has(file); n += 1) file = `${base}-${n}.${type}`;
 
+    // Write the file and its caption, then commit.
     await mkdir(path.join(dir, 'images'), { recursive: true });
     await writeFile(path.join(dir, 'images', file), data);
     captions[file] = caption.replace(/\s+/g, ' ').trim().slice(0, MAX_CAPTION);
@@ -85,6 +93,7 @@ export class ImagesService {
     await this.commit(dir, `images: remove ${file}`);
   }
 
+  /** The image with this file name, or 404. */
   private async find(dir: string, file: string): Promise<ProjectImage> {
     // The pattern allows no slashes or dots other than the extension, so the path stays in images/.
     if (!IMAGE_FILE_RE.test(file)) throw new NotFoundException('Image not found');

@@ -1,3 +1,8 @@
+// =============================================================================
+// EditPopover.tsx - the small box that appears next to an element the user
+// clicked in Edit mode. The user types what to change ("make it blue") and
+// presses Apply; ProjectPage sends it to the AI builder as a prompt edit.
+// =============================================================================
 import { useId, useState, type FormEvent } from 'react'
 import { ArrowRight } from './icons'
 
@@ -8,6 +13,7 @@ export interface Selection {
   rect: { x: number; y: number; width: number; height: number }
 }
 
+// Size of the box in pixels, used to keep it inside the preview.
 const WIDTH = 320
 const HEIGHT = 190
 
@@ -33,6 +39,7 @@ export function EditPopover({
   const top = Math.max(8, Math.min(below + HEIGHT <= bounds.height ? below : y - HEIGHT - 10, bounds.height - HEIGHT))
   const left = Math.max(8, Math.min(x, bounds.width - WIDTH - 8))
 
+  /** Apply pressed: hand the request to ProjectPage. */
   function submit(e: FormEvent) {
     e.preventDefault()
     if (request.trim()) onApply(request.trim())

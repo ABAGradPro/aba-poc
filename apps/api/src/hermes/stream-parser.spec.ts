@@ -1,8 +1,8 @@
-import { SseParser } from './sse.js';
+import { StreamParser } from './stream-parser.js';
 
-describe('SseParser', () => {
+describe('StreamParser', () => {
   it('parses JSON data frames, even when split across chunks', () => {
-    const p = new SseParser();
+    const p = new StreamParser();
     expect(p.push('id: 1\ndata: {"event":"run.st')).toEqual([]);
     expect(p.push('arted"}\n\nid: 2\r\ndata: {"event":"tool.started","tool":"write_file"}\r\n\r\n')).toEqual([
       { event: 'run.started' },
@@ -11,7 +11,7 @@ describe('SseParser', () => {
   });
 
   it('ignores comments, keep-alives and non-JSON frames', () => {
-    const p = new SseParser();
+    const p = new StreamParser();
     expect(p.push(': keep-alive\n\ndata: not json\n\ndata: {"event":"x"}\n\n')).toEqual([{ event: 'x' }]);
   });
 });

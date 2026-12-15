@@ -1,6 +1,11 @@
+// =============================================================================
+// PublishPanel.tsx - the Publish panel: choose a web address, publish the
+// current version to the droplet, see the live link, and roll back.
+// The actual publish/rollback runs are started by ProjectPage.
+// =============================================================================
 import { useId, useState, type FormEvent } from 'react'
-import type { Project } from './api'
-import { formatDate } from './format'
+import type { Project } from './server-requests'
+import { formatDate } from './format-date'
 import { ArrowUpRight } from './icons'
 
 /** "coffee-shop-d5de03ae" → "coffee-shop": a friendly first suggestion for the address. */
@@ -24,8 +29,10 @@ export function PublishPanel({
 }) {
   const [slug, setSlug] = useState(suggest(project))
   const id = useId()
+  // Same address rule as the API: lowercase letters and digits joined by single hyphens.
   const valid = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 40
 
+  /** Publish pressed: hand the address to ProjectPage if it is valid. */
   function submit(e: FormEvent) {
     e.preventDefault()
     if (valid) onPublish(slug)

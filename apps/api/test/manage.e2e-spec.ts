@@ -7,9 +7,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
+import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
 type P = { id: string; name: string; folder: string };
@@ -17,7 +17,7 @@ type P = { id: string; name: string; folder: string };
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Project names, rename and delete (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   let preview: string;
   let owner: string;
@@ -58,13 +58,13 @@ describe('Project names, rename and delete (e2e)', () => {
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     preview = app.get(PreviewServer).url;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     owner = await login('names-owner');
     other = await login('names-other');
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     delete process.env.TRASH_DIR;
@@ -104,7 +104,7 @@ describe('Project names, rename and delete (e2e)', () => {
     const p = await create('Throwaway');
     const res = await req('DELETE', `/projects/${p.id}`, owner);
     expect(res.status).toBe(204);
-    expect(await prisma.project.findUnique({ where: { id: p.id } })).toBeNull();
+    expect(await database.project.findUnique({ where: { id: p.id } })).toBeNull();
     expect(existsSync(path.join(ws, p.folder))).toBe(false);
     const inTrash = readdirSync(trash).find((f) => f.startsWith(`${p.folder}-`));
     expect(inTrash).toBeTruthy();
