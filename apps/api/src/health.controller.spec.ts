@@ -1,14 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { AppController } from './app.controller.js';
+import { HealthController } from './health.controller.js';
 
-describe('AppController', () => {
-  let appController: AppController;
+describe('HealthController', () => {
+  let appController: HealthController;
 
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
-      controllers: [AppController],
+      controllers: [HealthController],
     }).compile();
-    appController = app.get<AppController>(AppController);
+    appController = app.get<HealthController>(HealthController);
   });
 
   it('health returns ok', () => {

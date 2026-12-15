@@ -1,10 +1,16 @@
+// =============================================================================
+// App.tsx - the top of the GUI. Decides which screen to show:
+// loading -> login / register -> dashboard (project list) -> project page.
+// It also remembers the logged-in user and the open project.
+// =============================================================================
 import { useEffect, useState } from 'react'
-import { api, type Project, type User } from './api'
-import { AuthForm } from './AuthForm'
+import { api, type Project, type User } from './server-requests'
+import { LoginForm } from './LoginForm'
 import { Dashboard } from './Dashboard'
 import { ProjectPage } from './ProjectPage'
 import './App.css'
 
+/** Which screen is showing. */
 type View = 'loading' | 'login' | 'register' | 'dashboard' | 'project'
 
 export default function App() {
@@ -23,11 +29,13 @@ export default function App() {
       .catch(() => setView('login'))
   }, [])
 
+  /** After login or register: show the dashboard. */
   function loggedIn(u: User) {
     setUser(u)
     setView('dashboard')
   }
 
+  /** Log out: the API deletes the cookie; go back to the login screen. */
   async function logout() {
     await api.logout().catch(() => undefined)
     setUser(null)
@@ -35,6 +43,7 @@ export default function App() {
     setView('login')
   }
 
+  // ----- Pick the screen -----
   if (view === 'loading') return <p className="loading">Loading…</p>
   if (view === 'project' && user && project)
     return (
@@ -58,7 +67,7 @@ export default function App() {
       />
     )
   return (
-    <AuthForm
+    <LoginForm
       key={view}
       mode={view === 'register' ? 'register' : 'login'}
       onDone={loggedIn}

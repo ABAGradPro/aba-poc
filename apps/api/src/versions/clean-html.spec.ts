@@ -1,12 +1,12 @@
 import * as cheerio from 'cheerio';
-import { tidyHtml } from './tidy.js';
+import { cleanHtml } from './clean-html.js';
 
 const page = (head: string, body: string) =>
   `<!DOCTYPE html><html lang="en"><head>${head}</head><body>${body}</body></html>`;
 
-describe('tidyHtml', () => {
+describe('cleanHtml', () => {
   it('adds a unique data-aba-id to every body element that has none, keeping existing ids', () => {
-    const { html, addedIds } = tidyHtml(
+    const { html, addedIds } = cleanHtml(
       page(
         '<link rel="stylesheet" href="styles.css">',
         '<header data-aba-id="top"><h1>Hi</h1><p>One</p><p>Two</p></header><script src="app.js"></script>',
@@ -21,7 +21,7 @@ describe('tidyHtml', () => {
   });
 
   it('never reuses an id that already exists on the page', () => {
-    const { html } = tidyHtml(page('', '<p data-aba-id="p-1">a</p><p>b</p>'));
+    const { html } = cleanHtml(page('', '<p data-aba-id="p-1">a</p><p>b</p>'));
     const $ = cheerio.load(html);
     expect($('p').eq(1).attr('data-aba-id')).toBe('p-2');
   });
@@ -31,7 +31,7 @@ describe('tidyHtml', () => {
       '<link rel="stylesheet" href="styles.css">',
       '<link rel="stylesheet" href="aba-overrides.css"><link rel="stylesheet" href="styles.css">',
     ]) {
-      const $ = cheerio.load(tidyHtml(page(head, '<p>x</p>')).html);
+      const $ = cheerio.load(cleanHtml(page(head, '<p>x</p>')).html);
       const hrefs = $('link[rel="stylesheet"]').map((_, el) => $(el).attr('href')).get();
       expect(hrefs).toEqual(['styles.css', 'aba-overrides.css']);
     }
@@ -42,7 +42,7 @@ describe('tidyHtml', () => {
       '<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="aba-overrides.css">',
       '<main data-aba-id="main"><p data-aba-id="intro">Hello</p></main>',
     );
-    const { html, addedIds } = tidyHtml(input);
+    const { html, addedIds } = cleanHtml(input);
     expect(addedIds).toBe(0);
     expect(html).toBe(input);
   });

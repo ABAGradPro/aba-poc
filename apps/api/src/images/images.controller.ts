@@ -1,3 +1,10 @@
+// =============================================================================
+// images.controller.ts - the web addresses for the Images panel.
+// GET    /api/projects/:id/images         list the project's images
+// POST   /api/projects/:id/images         upload one (the file is the request body)
+// PATCH  /api/projects/:id/images/:file   change its description
+// DELETE /api/projects/:id/images/:file   remove it
+// =============================================================================
 import {
   BadRequestException,
   Body,
@@ -13,10 +20,11 @@ import {
   Req,
 } from '@nestjs/common';
 import { IsString, MaxLength } from 'class-validator';
-import type { AuthedRequest } from '../auth/auth.guard.js';
+import type { LoggedInRequest } from '../login/login.guard.js';
 import { ImagesService } from './images.service.js';
-import { MAX_CAPTION, MAX_IMAGE_BYTES, type ProjectImage } from './images.store.js';
+import { MAX_CAPTION, MAX_IMAGE_BYTES, type ProjectImage } from './image-files.js';
 
+/** Description change: the new caption text. */
 export class CaptionDto {
   @IsString()
   @MaxLength(MAX_CAPTION)
@@ -24,7 +32,7 @@ export class CaptionDto {
 }
 
 /** Reads the request body as bytes, stopping as soon as it is larger than the limit. */
-function readBody(req: AuthedRequest, limit: number): Promise<Buffer> {
+function readBody(req: LoggedInRequest, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -46,19 +54,21 @@ function readBody(req: AuthedRequest, limit: number): Promise<Buffer> {
 export class ImagesController {
   constructor(private readonly images: ImagesService) {}
 
+  /** List: the user's images first, then stock photos. */
   @Get()
-  list(@Req() req: AuthedRequest, @Param('id') id: string): Promise<ProjectImage[]> {
+  list(@Req() req: LoggedInRequest, @Param('id') id: string): Promise<ProjectImage[]> {
     return this.images.list(req.user!.id, id);
   }
 
   /** The image itself is the request body (Content-Type: application/octet-stream). */
   @Post()
   async upload(
-    @Req() req: AuthedRequest,
+    @Req() req: LoggedInRequest,
     @Param('id') id: string,
     @Query('name') name?: string,
     @Query('caption') caption?: string,
   ): Promise<ProjectImage> {
+    // Check the name, caption and size before reading the file.
     if (typeof name !== 'string' || !name.trim() || name.length > 200) {
       throw new BadRequestException('The image needs a file name.');
     }
@@ -72,9 +82,10 @@ export class ImagesController {
     return this.images.upload(req.user!.id, id, name, typeof caption === 'string' ? caption : '', data);
   }
 
+  /** Describe: the text Hermes is given about this image. */
   @Patch(':file')
   setCaption(
-    @Req() req: AuthedRequest,
+    @Req() req: LoggedInRequest,
     @Param('id') id: string,
     @Param('file') file: string,
     @Body() body: CaptionDto,
@@ -82,9 +93,10 @@ export class ImagesController {
     return this.images.setCaption(req.user!.id, id, file, body.caption);
   }
 
+  /** Remove: deletes the image file. */
   @Delete(':file')
   @HttpCode(204)
-  remove(@Req() req: AuthedRequest, @Param('id') id: string, @Param('file') file: string): Promise<void> {
+  remove(@Req() req: LoggedInRequest, @Param('id') id: string, @Param('file') file: string): Promise<void> {
     return this.images.remove(req.user!.id, id, file);
   }
 }

@@ -1,3 +1,9 @@
+// =============================================================================
+// preview.server.ts - the second web server, on port 4000, that shows the
+// generated sites. It is kept apart from the API (port 3000) and the GUI
+// (port 5173) for safety. It also adds the edit-mode script to every page
+// and receives the pages' contact forms. Full details in the class comment.
+// =============================================================================
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import express, { type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
@@ -7,9 +13,12 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { MessagesService } from '../messages/messages.service.js';
-import { PrismaService } from '../prisma/prisma.service.js';
-import { hostPath, isUuid } from '../projects/workspace.js';
+import { DatabaseService } from '../database/database.service.js';
+import { hostPath, isUuid } from '../projects/project-folders.js';
 
+// ----- Edit-mode script -----
+
+/** The script tag added to every previewed page. */
 export const EDIT_MODE_TAG = '<script src="/__aba/edit-mode.js" defer></script>';
 
 /** The GUI's origin: the only page edit mode will listen to and talk to. */
@@ -44,22 +53,27 @@ export function injectEditMode(html: string): string {
 export class PreviewServer implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PreviewServer.name);
   private server?: Server;
-  url = '';
+  url = ''; // the address it ended up on, e.g. http://127.0.0.1:4000
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly database: DatabaseService,
     private readonly messages: MessagesService,
   ) {}
 
+  // ----- Start and stop -----
+
+  /** Builds the small Express app and starts it when the API starts. */
   onModuleInit(): Promise<void> {
     const port = Number(process.env.PREVIEW_PORT ?? 4000);
     const app = express();
+    // Safety headers on every answer.
     app.disable('x-powered-by');
     app.use((_req, res, next) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store'); // a reload always shows the newest version
       next();
     });
+    // The edit-mode script itself.
     const editMode = loadEditMode(this.logger);
     app.get('/__aba/edit-mode.js', (_req, res) => {
       res.type('application/javascript').send(editMode);
@@ -76,6 +90,7 @@ export class PreviewServer implements OnModuleInit, OnModuleDestroy {
         },
       );
     });
+    // Everything else: a file from a project's folder.
     app.use((req, res) => void this.serve(req, res));
     // A body that is not valid JSON, or too large.
     app.use((_err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
@@ -93,12 +108,16 @@ export class PreviewServer implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Stops the preview server when the API stops. */
   async onModuleDestroy(): Promise<void> {
     if (!this.server) return;
     this.server.closeAllConnections();
     await new Promise<void>((r) => this.server!.close(() => r()));
   }
 
+  // ----- Serving a project's files -----
+
+  /** Sends one file of a project; HTML pages get the edit-mode script added. */
   private async serve(req: Request, res: Response): Promise<void> {
     const notFound = () => void res.status(404).type('text/plain').send('Not found');
     // /p/<uuid>/<file path>
@@ -122,9 +141,10 @@ export class PreviewServer implements OnModuleInit, OnModuleDestroy {
     }
 
     // The address uses the id (it never changes); the folder follows the project's name.
-    const project = await this.prisma.project.findUnique({ where: { id: m[1] }, select: { folder: true } });
+    const project = await this.database.project.findUnique({ where: { id: m[1] }, select: { folder: true } });
     if (!project) return notFound();
     const root = hostPath(project.folder);
+    // The final path must still be inside the project's folder.
     let file = path.join(root, ...segments);
     if (file !== root && !file.startsWith(root + path.sep)) return notFound();
     try {

@@ -7,8 +7,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { configureApp } from '../src/app-setup.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
 type P = { id: string; folder: string; slug: string | null; liveUrl: string | null };
@@ -16,7 +16,7 @@ type P = { id: string; folder: string; slug: string | null; liveUrl: string | nu
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Publish and roll back (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   let dropletUrl: string;
   let droplet: Server;
@@ -88,13 +88,13 @@ describe('Publish and roll back (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     owner = await login('pub-owner');
     other = await login('pub-other');
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     droplet.closeAllConnections();

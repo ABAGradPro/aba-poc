@@ -1,3 +1,9 @@
+// =============================================================================
+// projects.module.ts - groups everything that works on a project.
+// Projects, runs (generation with Hermes), versions and undo, click-to-edit,
+// publishing, images, contact messages and the preview server all need the
+// same project data, so they are registered together here.
+// =============================================================================
 import { Module } from '@nestjs/common';
 import { HermesClient } from '../hermes/hermes.client.js';
 import { RunsController } from '../runs/runs.controller.js';
@@ -16,11 +22,13 @@ import { MessagesController } from '../messages/messages.controller.js';
 import { MessagesService } from '../messages/messages.service.js';
 
 @Module({
+  // Controllers: the web addresses (routes).
   controllers: [ProjectsController, RunsController, VersionsController, EditsController,
     PublishController,
     ImagesController,
     MessagesController,
   ],
+  // Providers: the services that do the work behind those routes.
   providers: [ProjectsService, RunsService, HermesClient, VersionsService, PreviewServer,
     EditsService,
     ImagesService,

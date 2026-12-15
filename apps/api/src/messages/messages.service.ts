@@ -1,7 +1,12 @@
+// =============================================================================
+// messages.service.ts - contact-form messages sent by visitors of a site.
+// The generated pages have contact forms; whatever they send is cleaned,
+// limited, and saved in the Message table so the project's owner can read it.
+// =============================================================================
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { DatabaseService } from '../database/database.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
-import { isUuid } from '../projects/workspace.js';
+import { isUuid } from '../projects/project-folders.js';
 
 /** Limits, so a broken or looping page cannot fill the database. */
 export const MAX_FIELDS = 20;
@@ -9,6 +14,7 @@ export const MAX_FIELD_CHARS = 2000;
 export const MAX_PER_HOUR = 60;
 export const KEEP_MESSAGES = 200;
 
+/** A message as the GUI sees it. */
 export interface MessageInfo {
   id: string;
   name: string;
@@ -19,6 +25,7 @@ export interface MessageInfo {
   createdAt: Date;
 }
 
+/** What happened to a sent message (the preview server turns it into an HTTP status). */
 export type SaveResult = 'saved' | 'invalid' | 'too-many' | 'no-project';
 
 /**
@@ -37,6 +44,7 @@ export function cleanFields(body: unknown): Record<string, string> | null {
   return Object.keys(out).length ? out : null;
 }
 
+/** The first field whose name is one of `names` (e.g. "email" or "mail"), or "". */
 const pick = (fields: Record<string, string>, names: string[]): string => {
   for (const [key, value] of Object.entries(fields)) {
     if (names.includes(key.toLowerCase())) return value;
@@ -48,44 +56,47 @@ const pick = (fields: Record<string, string>, names: string[]): string => {
 @Injectable()
 export class MessagesService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly database: DatabaseService,
     private readonly projects: ProjectsService,
   ) {}
 
   /** Called by the preview server (no login: the sender is a visitor of the generated page). */
   async save(projectId: string, body: unknown): Promise<SaveResult> {
+    // 1. Check the project exists and the hourly limit is not reached.
     if (!isUuid(projectId)) return 'no-project';
     const fields = cleanFields(body);
     if (!fields) return 'invalid';
-    const project = await this.prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
+    const project = await this.database.project.findUnique({ where: { id: projectId }, select: { id: true } });
     if (!project) return 'no-project';
-    const recent = await this.prisma.message.count({
+    const recent = await this.database.message.count({
       where: { projectId, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } },
     });
     if (recent >= MAX_PER_HOUR) return 'too-many';
 
+    // 2. Pull out name, contact and message from whatever the form called them, and save.
     const name = pick(fields, ['name', 'fullname', 'full_name', 'full-name', 'your-name']);
     const contact = [pick(fields, ['email', 'e-mail', 'mail']), pick(fields, ['phone', 'tel', 'telephone', 'mobile'])]
       .filter(Boolean)
       .join(' · ');
     const message = pick(fields, ['message', 'msg', 'comment', 'comments', 'notes', 'note', 'details']);
-    await this.prisma.message.create({
+    await this.database.message.create({
       data: { projectId, name: name.slice(0, 200), contact: contact.slice(0, 300), message, fields },
     });
-    // Keep only the newest ones.
-    const old = await this.prisma.message.findMany({
+    // 3. Keep only the newest ones.
+    const old = await this.database.message.findMany({
       where: { projectId },
       orderBy: { createdAt: 'desc' },
       skip: KEEP_MESSAGES,
       select: { id: true },
     });
-    if (old.length) await this.prisma.message.deleteMany({ where: { id: { in: old.map((m) => m.id) } } });
+    if (old.length) await this.database.message.deleteMany({ where: { id: { in: old.map((m) => m.id) } } });
     return 'saved';
   }
 
+  /** The owner's messages for one project, newest first. */
   async list(userId: string, projectId: string): Promise<MessageInfo[]> {
     const project = await this.projects.getOwned(userId, projectId);
-    const rows = await this.prisma.message.findMany({
+    const rows = await this.database.message.findMany({
       where: { projectId: project.id },
       orderBy: { createdAt: 'desc' },
       take: KEEP_MESSAGES,
@@ -100,10 +111,11 @@ export class MessagesService {
     }));
   }
 
+  /** Deletes one message, only from the owner's own project. */
   async remove(userId: string, projectId: string, messageId: string): Promise<void> {
     const project = await this.projects.getOwned(userId, projectId);
     if (!isUuid(messageId)) throw new NotFoundException('Message not found');
-    const { count } = await this.prisma.message.deleteMany({ where: { id: messageId, projectId: project.id } });
+    const { count } = await this.database.message.deleteMany({ where: { id: messageId, projectId: project.id } });
     if (!count) throw new NotFoundException('Message not found');
   }
 }

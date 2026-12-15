@@ -1,14 +1,21 @@
+// =============================================================================
+// versions.service.ts - saving and restoring versions of a project.
+// Every change (build, prompt edit, drag, nudge, restore) ends here: the HTML
+// is cleaned, the folder is committed to git, and a Version row is saved.
+// The database keeps the newest three versions; git keeps every commit.
+// =============================================================================
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
 import type { Version } from '../generated/prisma/client.js';
-import { pruneStock } from '../images/images.store.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { pruneStock } from '../images/image-files.js';
+import { DatabaseService } from '../database/database.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
-import { hostPath } from '../projects/workspace.js';
-import { OVERRIDES, tidyHtml } from './tidy.js';
+import { hostPath } from '../projects/project-folders.js';
+import { OVERRIDES, cleanHtml } from './clean-html.js';
 
+/** A version as the GUI sees it. */
 export interface VersionInfo {
   id: string;
   number: number; // 1 for the first version of the project, 2 for the next, ...
@@ -18,6 +25,7 @@ export interface VersionInfo {
   createdAt: Date;
 }
 
+// Cuts a commit message to `max` characters.
 const short = (s: string, max = 72) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 
 /** How many Version rows each project keeps (guide, Step 10). Git keeps every commit. */
@@ -28,10 +36,11 @@ export class VersionsService {
   private readonly logger = new Logger(VersionsService.name);
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly database: DatabaseService,
     private readonly projects: ProjectsService,
   ) {}
 
+  /** True if the file exists. */
   private exists(file: string): Promise<boolean> {
     return access(file).then(
       () => true,
@@ -39,8 +48,10 @@ export class VersionsService {
     );
   }
 
+  // ----- Save a new version -----
+
   /**
-   * After a successful generation: tidy index.html, make sure aba-overrides.css exists,
+   * After a successful generation: clean index.html, make sure aba-overrides.css exists,
    * commit "generate: <prompt>" and save a Version row.
    * Returns null when there is no index.html (nothing to save).
    */
@@ -56,31 +67,34 @@ export class VersionsService {
   }
 
   /**
-   * The same final step for every change (build, prompt edit, move, offset): tidy index.html
+   * The same final step for every change (build, prompt edit, move, offset): clean index.html
    * (ids, overrides linked last), make sure aba-overrides.css exists, commit and save a Version.
    */
   async commitChange(projectId: string, folder: string, kind: string, summary: string): Promise<VersionInfo> {
+    // 1. Clean the HTML (add missing element ids, link the overrides CSS last).
     const dir = hostPath(folder);
     const index = path.join(dir, 'index.html');
     if (await this.exists(index)) {
       const before = await readFile(index, 'utf8');
-      const { html, addedIds } = tidyHtml(before);
+      const { html, addedIds } = cleanHtml(before);
       if (html !== before) await writeFile(index, html);
       if (addedIds) this.logger.log(`Project ${projectId}: added ${addedIds} missing data-aba-id(s)`);
     }
 
+    // 2. Make sure the overrides CSS file exists.
     const overrides = path.join(dir, OVERRIDES);
     if (!(await this.exists(overrides))) {
       await writeFile(overrides, '/* ABA overrides: written by drag-and-drop edits */\n');
     }
 
+    // 3. Commit every file in the project folder.
     const git = simpleGit(dir);
     await git.add(['-A']);
     await git.commit(summary, [], { '--allow-empty': null });
     const commitSha = (await git.revparse(['HEAD'])).trim();
 
-    // Next number, save the row, then trim this project's rows to the newest three.
-    const version = await this.prisma.$transaction(async (tx) => {
+    // 4. In one database transaction: next number, save the row, then trim this project's rows to the newest three.
+    const version = await this.database.$transaction(async (tx) => {
       const last = await tx.version.findFirst({ where: { projectId }, orderBy: { number: 'desc' } });
       const created = await tx.version.create({
         data: { projectId, commitSha, kind, summary, number: (last?.number ?? 0) + 1 },
@@ -97,13 +111,15 @@ export class VersionsService {
     return this.pick(version);
   }
 
+  // ----- Restore (undo) -----
+
   /**
    * Go back to one of the newest three versions (guide, Step 10): restore every file from
    * that commit, then commit "restore: <sha>" as a new version, so the restore can be undone too.
    * The caller checks ownership and that no build is running.
    */
   async restore(projectId: string, folder: string, versionId: string): Promise<VersionInfo> {
-    const shown = await this.prisma.version.findMany({
+    const shown = await this.database.version.findMany({
       where: { projectId },
       orderBy: { number: 'desc' },
       take: KEEP_VERSIONS,
@@ -116,10 +132,12 @@ export class VersionsService {
     return this.commitChange(projectId, folder, 'restore', `restore: ${sha} (version ${target.number})`);
   }
 
+  // ----- List -----
+
   /** The owner's newest three versions, newest first. */
   async list(userId: string, projectId: string): Promise<VersionInfo[]> {
     const project = await this.projects.getOwned(userId, projectId);
-    const rows = await this.prisma.version.findMany({
+    const rows = await this.database.version.findMany({
       where: { projectId: project.id },
       orderBy: { number: 'desc' },
       take: KEEP_VERSIONS,
@@ -127,6 +145,7 @@ export class VersionsService {
     return rows.map((v) => this.pick(v));
   }
 
+  /** Copies only the fields the GUI needs from a database row. */
   private pick(v: Version): VersionInfo {
     return {
       id: v.id,

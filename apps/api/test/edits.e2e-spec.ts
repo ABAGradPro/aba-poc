@@ -8,9 +8,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
+import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FRIENDLY } from '../src/runs/runs.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
@@ -26,7 +26,7 @@ const CARDS_PAGE =
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Click-to-edit and drag-and-drop (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   let preview: string;
   let owner: string;
@@ -80,13 +80,13 @@ describe('Click-to-edit and drag-and-drop (e2e)', () => {
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     preview = app.get(PreviewServer).url;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     owner = await login('edit-owner');
     other = await login('edit-other');
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     rmSync(ws, { recursive: true, force: true });
@@ -147,7 +147,7 @@ describe('Click-to-edit and drag-and-drop (e2e)', () => {
 
   it('drag: moves the third card to the top and commits "move: card-3", with no Run and no Hermes call', async () => {
     const p = await project();
-    const runsBefore = await prisma.run.count();
+    const runsBefore = await database.run.count();
     const hermesBefore = hermes.calls.length;
     const res = await req('POST', `/projects/${p.id}/edits/move`, owner, { id: 'card-3', parentId: 'cards', beforeId: 'card-1' });
     expect(res.status).toBe(201);
@@ -155,7 +155,7 @@ describe('Click-to-edit and drag-and-drop (e2e)', () => {
     const $ = page(p);
     expect($('section').children().map((_, el) => $(el).attr('data-aba-id')).get()).toEqual(['card-3', 'card-1', 'card-2']);
     expect(log(p)[0]).toBe('move: card-3');
-    expect(await prisma.run.count()).toBe(runsBefore);
+    expect(await database.run.count()).toBe(runsBefore);
     expect(hermes.calls.length).toBe(hermesBefore);
   });
 
@@ -170,7 +170,7 @@ describe('Click-to-edit and drag-and-drop (e2e)', () => {
 
   it('Alt-drag: adds exactly one rule, a second Alt-drag updates the same rule', async () => {
     const p = await project();
-    const runsBefore = await prisma.run.count();
+    const runsBefore = await database.run.count();
     expect((await req('POST', `/projects/${p.id}/edits/offset`, owner, { id: 'cta', dx: 12, dy: -4 })).status).toBe(201);
     expect(file(p, 'aba-overrides.css').match(/data-aba-id="cta"/g)).toHaveLength(1);
     expect((await req('POST', `/projects/${p.id}/edits/offset`, owner, { id: 'cta', dx: 8, dy: 10 })).status).toBe(201);
@@ -178,7 +178,7 @@ describe('Click-to-edit and drag-and-drop (e2e)', () => {
     expect(css.match(/data-aba-id="cta"/g)).toHaveLength(1);
     expect(css).toContain('[data-aba-id="cta"] { position: relative; left: 20px; top: 6px; }');
     expect(log(p).slice(0, 2)).toEqual(['offset: cta', 'offset: cta']);
-    expect(await prisma.run.count()).toBe(runsBefore);
+    expect(await database.run.count()).toBe(runsBefore);
   });
 
   it('rejects bad input (400) and edits while a build is running (409)', async () => {

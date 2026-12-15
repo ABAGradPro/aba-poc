@@ -1,15 +1,22 @@
+// =============================================================================
+// LoginForm.tsx - the login screen and the register screen (one form, two modes).
+// Register creates the account and then logs in straight away.
+// The rules shown here match the API's rules in login.dto.ts.
+// =============================================================================
 import { useId, useState, type FormEvent } from 'react'
-import { api, ApiError, type User } from './api'
+import { api, ApiError, type User } from './server-requests'
 import { ArrowRight } from './icons'
 import { Brand } from './TopBar'
 
 interface Props {
   mode: 'login' | 'register'
+  /** Called with the user once they are logged in. */
   onDone: (user: User) => void
+  /** Switches between the login and register screens. */
   onSwitch: () => void
 }
 
-export function AuthForm({ mode, onDone, onSwitch }: Props) {
+export function LoginForm({ mode, onDone, onSwitch }: Props) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -17,6 +24,7 @@ export function AuthForm({ mode, onDone, onSwitch }: Props) {
   const id = useId()
   const isLogin = mode === 'login'
 
+  // ----- Submit: register first if needed, then log in -----
   async function submit(e: FormEvent) {
     e.preventDefault()
     setError('')
@@ -31,6 +39,7 @@ export function AuthForm({ mode, onDone, onSwitch }: Props) {
     }
   }
 
+  // ----- The form -----
   return (
     <div className="page auth-page">
       <main className="auth-card">

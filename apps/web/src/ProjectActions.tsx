@@ -1,6 +1,12 @@
+// =============================================================================
+// ProjectActions.tsx - rename and delete, shared by the Dashboard cards and the
+// project page title: the rename form, the delete dialog and their two buttons.
+// =============================================================================
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { api, ApiError, type Project } from './api'
+import { api, ApiError, type Project } from './server-requests'
 import { Pencil, Trash } from './icons'
+
+// ----- Rename -----
 
 /** Inline rename: a text box with Save / Cancel. */
 export function RenameForm({
@@ -17,6 +23,7 @@ export function RenameForm({
   const [busy, setBusy] = useState(false)
   const id = useId()
 
+  /** Save pressed: rename through the API; an unchanged name just closes the form. */
   async function save(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || name.trim() === project.name) return onCancel()
@@ -60,6 +67,8 @@ export function RenameForm({
   )
 }
 
+// ----- Delete -----
+
 /** "Are you sure?" dialog for deleting a project. */
 export function DeleteDialog({
   project,
@@ -75,10 +84,12 @@ export function DeleteDialog({
   const [busy, setBusy] = useState(false)
   const id = useId()
 
+  // Open the dialog as soon as it appears.
   useEffect(() => {
     ref.current?.showModal()
   }, [])
 
+  /** Delete pressed: delete through the API, then tell the screen. */
   async function confirm() {
     setBusy(true)
     setError('')
@@ -126,6 +137,8 @@ export function DeleteDialog({
     </dialog>
   )
 }
+
+// ----- Buttons -----
 
 /** The two small buttons shown on a card or next to a project title. */
 export function ActionButtons({

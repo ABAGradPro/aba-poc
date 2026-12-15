@@ -1,13 +1,13 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import { AuthService } from './auth.service.js';
-import type { PrismaService } from '../prisma/prisma.service.js';
+import { LoginService } from './login.service.js';
+import type { DatabaseService } from '../database/database.service.js';
 
 type StoredUser = { id: string; username: string; passwordHash: string };
 
 /** A tiny in-memory stand-in for the User table. */
-function fakePrisma() {
+function fakeDatabase() {
   const users = new Map<string, StoredUser>();
   return {
     users,
@@ -26,19 +26,19 @@ function fakePrisma() {
   };
 }
 
-describe('AuthService', () => {
-  let prisma: ReturnType<typeof fakePrisma>;
-  let service: AuthService;
+describe('LoginService', () => {
+  let database: ReturnType<typeof fakeDatabase>;
+  let service: LoginService;
   const jwt = new JwtService({ secret: 'test-secret-that-is-long-enough-1234' });
 
   beforeEach(() => {
-    prisma = fakePrisma();
-    service = new AuthService(prisma as unknown as PrismaService, jwt);
+    database = fakeDatabase();
+    service = new LoginService(database as unknown as DatabaseService, jwt);
   });
 
   it('stores only an Argon2id hash of the password', async () => {
     await service.register('alice', 'correct horse');
-    const stored = prisma.users.get('alice')!;
+    const stored = database.users.get('alice')!;
     expect(stored.passwordHash.startsWith('$argon2id$')).toBe(true);
     expect(stored.passwordHash).not.toContain('correct horse');
     expect(await argon2.verify(stored.passwordHash, 'correct horse')).toBe(true);

@@ -1,6 +1,12 @@
+// =============================================================================
+// icons.tsx - the small icons used across the GUI (arrows, plus, search, ...).
 // Small inline icons from the redesign (24×24, stroke = currentColor).
+// =============================================================================
+
+/** Every icon accepts a size and an optional CSS class. */
 type P = { size?: number; className?: string }
 
+/** The shared <svg> wrapper; each icon below only adds its lines and shapes. */
 function Svg({ size = 18, className, children }: P & { children: React.ReactNode }) {
   return (
     <svg
@@ -19,6 +25,8 @@ function Svg({ size = 18, className, children }: P & { children: React.ReactNode
     </svg>
   )
 }
+
+// ----- The icons -----
 
 export const Bolt = (p: P) => (
   <Svg {...p}>

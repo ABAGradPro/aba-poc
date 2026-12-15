@@ -7,9 +7,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
+import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
@@ -17,7 +17,7 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Images and contact messages (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   let preview: string;
   let cookie: string;
@@ -56,7 +56,7 @@ describe('Images and contact messages (e2e)', () => {
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
     preview = app.get(PreviewServer).url;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     const creds = { username: `e2e-images-${Date.now()}`, password: 'a long password' };
     await fetch(`${base}/api/auth/register`, { ...json(creds), headers: { 'Content-Type': 'application/json' } });
     const login = await fetch(`${base}/api/auth/login`, {
@@ -68,7 +68,7 @@ describe('Images and contact messages (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     rmSync(ws, { recursive: true, force: true });
@@ -85,7 +85,7 @@ describe('Images and contact messages (e2e)', () => {
     );
     expect(execFileSync('git', ['status', '--short'], { cwd: dir }).toString()).toBe('');
     // An image upload is not a version of the site.
-    expect(await prisma.version.count({ where: { projectId: project.id } })).toBe(0);
+    expect(await database.version.count({ where: { projectId: project.id } })).toBe(0);
   });
 
   it('never overwrites: the same name again gets a number', async () => {
@@ -162,7 +162,7 @@ describe('Images and contact messages (e2e)', () => {
       headers: { Cookie: cookie },
     });
     expect(gone.status).toBe(204);
-    expect(await prisma.message.count({ where: { projectId: project.id } })).toBe(0);
+    expect(await database.message.count({ where: { projectId: project.id } })).toBe(0);
   });
 
   it('refuses broken, empty and oversized forms, and unknown projects', async () => {
@@ -171,7 +171,7 @@ describe('Images and contact messages (e2e)', () => {
     expect((await contact('["a"]')).status).toBe(400);
     expect((await contact(JSON.stringify({ message: 'x'.repeat(20_000) }))).status).toBe(400);
     expect((await contact(JSON.stringify({ name: 'x' }), '00000000-0000-4000-8000-000000000000')).status).toBe(404);
-    expect(await prisma.message.count({ where: { projectId: project.id } })).toBe(0);
+    expect(await database.message.count({ where: { projectId: project.id } })).toBe(0);
   });
 
   it('messages need a login', async () => {

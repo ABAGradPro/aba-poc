@@ -1,8 +1,19 @@
+// =============================================================================
+// server-requests.ts - every request the GUI sends to the ABA API.
+// The screens never call fetch() themselves; they call `api.something()` from
+// here. All requests go to /api/..., which Vite forwards to the API on port
+// 3000. The session cookie is sent automatically (credentials: 'include').
+// =============================================================================
+
+// ----- Shapes of the data the API sends back -----
+
+/** The logged-in user. */
 export interface User {
   id: string
   username: string
 }
 
+/** One project (GET /api/projects). slug/liveUrl are set once it is published. */
 export interface Project {
   id: string
   name: string
@@ -42,6 +53,8 @@ export interface SiteMessage {
   createdAt: string
 }
 
+// ----- Addresses -----
+
 /** The preview server: a different origin from this GUI, so generated code cannot reach the session. */
 export const PREVIEW_ORIGIN: string =
   (import.meta.env.VITE_PREVIEW_ORIGIN as string | undefined) ?? 'http://localhost:4000'
@@ -50,6 +63,9 @@ export const PREVIEW_ORIGIN: string =
 export const PUBLISH_BASE: string =
   (import.meta.env.VITE_PUBLISH_BASE as string | undefined) ?? 'http://157.230.117.76'
 
+// ----- Build progress -----
+
+/** Where a run (a job given to the AI builder) is up to. */
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'timeout'
 
 /** One step of a run, as streamed by GET /api/runs/:id/events. */
@@ -62,6 +78,8 @@ export interface RunEvent {
   at: number
 }
 
+// ----- Sending a request and handling errors -----
+
 /** Thrown for any non-2xx answer; `message` is safe to show the user. */
 export class ApiError extends Error {
   status: number
@@ -71,6 +89,7 @@ export class ApiError extends Error {
   }
 }
 
+/** Sends one request to /api<path> and returns the JSON answer, or throws ApiError. */
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
     ...init,
@@ -87,15 +106,20 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+/** Turns an error status into a sentence for the user. */
 function friendly(status: number, message?: string): string {
   if (status === 429) return 'Too many attempts. Please wait a minute and try again.'
   if (status >= 500) return 'Something went wrong on our side. Please try again.'
   return message ?? 'Something went wrong. Please try again.'
 }
 
+/** A POST request with a JSON body. */
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 
+// ----- Every API call, grouped by screen -----
+
 export const api = {
+  // Login and register
   me: () => call<User>('/auth/me'),
   register: (username: string, password: string) =>
     call<User>('/auth/register', json({ username, password })),
@@ -103,6 +127,7 @@ export const api = {
     call<User>('/auth/login', json({ username, password })),
   logout: () => call<void>('/auth/logout', { method: 'POST' }),
 
+  // Projects (dashboard)
   projects: () => call<Project[]>('/projects'),
   project: (id: string) => call<Project>(`/projects/${id}`),
   createProject: (name: string) => call<Project>('/projects', json({ name })),
@@ -110,6 +135,7 @@ export const api = {
     call<Project>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   deleteProject: (id: string) => call<void>(`/projects/${id}`, { method: 'DELETE' }),
   versions: (projectId: string) => call<Version[]>(`/projects/${projectId}/versions`),
+  // Images panel
   images: (projectId: string) => call<ProjectImage[]>(`/projects/${projectId}/images`),
   uploadImage: (projectId: string, file: File) =>
     call<ProjectImage>(`/projects/${projectId}/images?name=${encodeURIComponent(file.name)}`, {
@@ -121,20 +147,25 @@ export const api = {
     call<ProjectImage>(`/projects/${projectId}/images/${file}`, { method: 'PATCH', body: JSON.stringify({ caption }) }),
   deleteImage: (projectId: string, file: string) =>
     call<void>(`/projects/${projectId}/images/${file}`, { method: 'DELETE' }),
+  // Messages panel
   messages: (projectId: string) => call<SiteMessage[]>(`/projects/${projectId}/messages`),
   deleteMessage: (projectId: string, messageId: string) =>
     call<void>(`/projects/${projectId}/messages/${messageId}`, { method: 'DELETE' }),
+  // Publish panel
   publish: (projectId: string, slug: string) =>
     call<{ runId: string }>(`/projects/${projectId}/publish`, json({ slug })),
   rollback: (projectId: string) => call<{ runId: string }>(`/projects/${projectId}/rollback`, { method: 'POST' }),
+  // History panel
   restoreVersion: (projectId: string, versionId: string) =>
     call<Version>(`/projects/${projectId}/versions/${versionId}/restore`, { method: 'POST' }),
+  // Editing in the preview
   editElement: (projectId: string, id: string, prompt: string) =>
     call<{ runId: string }>(`/projects/${projectId}/edits/element`, json({ id, prompt })),
   moveElement: (projectId: string, id: string, parentId: string | null, beforeId: string | null) =>
     call<Version>(`/projects/${projectId}/edits/move`, json({ id, parentId, beforeId })),
   offsetElement: (projectId: string, id: string, dx: number, dy: number) =>
     call<Version>(`/projects/${projectId}/edits/offset`, json({ id, dx, dy })),
+  // Building
   startRun: (projectId: string, prompt: string) =>
     call<{ runId: string }>(`/projects/${projectId}/runs`, json({ prompt })),
 

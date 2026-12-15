@@ -1,7 +1,11 @@
+// =============================================================================
+// Dashboard.tsx - the "Your projects" screen after login.
+// Create a new project, search the list, open a project, rename or delete it.
+// =============================================================================
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
-import { api, ApiError, type Project, type User } from './api'
+import { api, ApiError, type Project, type User } from './server-requests'
 import { ArrowRight, ArrowUpRight, Plus, Search } from './icons'
-import { formatDate } from './format'
+import { formatDate } from './format-date'
 import { ActionButtons, DeleteDialog, RenameForm } from './ProjectActions'
 import { TopBar } from './TopBar'
 
@@ -21,6 +25,7 @@ export function Dashboard({ user, onLogout, onOpen }: Props) {
   const [deleting, setDeleting] = useState<Project | null>(null)
   const id = useId()
 
+  // ----- Load the project list once when the screen opens -----
   useEffect(() => {
     api
       .projects()
@@ -28,11 +33,13 @@ export function Dashboard({ user, onLogout, onOpen }: Props) {
       .catch(() => setError('Could not load your projects.'))
   }, [])
 
+  // The projects that match the search box.
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (projects ?? []).filter((p) => !q || p.name.toLowerCase().includes(q))
   }, [projects, query])
 
+  // ----- Create a project, then open it -----
   async function create(e: FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
@@ -50,6 +57,7 @@ export function Dashboard({ user, onLogout, onOpen }: Props) {
     <div className="page">
       <TopBar user={user} onLogout={onLogout} />
       <main className="container">
+        {/* ----- Heading and "New project" form ----- */}
         <section className="stack-24">
           <div className="stack-8">
             <h1 className="display">Your projects</h1>
@@ -82,6 +90,7 @@ export function Dashboard({ user, onLogout, onOpen }: Props) {
           </p>
         </section>
 
+        {/* ----- Project list with search, rename and delete ----- */}
         <section className="stack-16">
           <div className="section-head">
             <h2 className="eyebrow">

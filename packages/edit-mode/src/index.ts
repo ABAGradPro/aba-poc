@@ -1,3 +1,7 @@
+// =============================================================================
+// edit-mode/src/index.ts - the script added to every previewed page.
+// Built by esbuild into dist/edit-mode.js; the preview server adds it to each page.
+// =============================================================================
 // ABA edit mode: runs inside the preview (origin localhost:4000) and talks to the ABA page
 // (origin localhost:5173) with postMessage only. It never changes files itself; it only
 // reports what the user picked or dragged, and the API makes the change.
@@ -13,6 +17,7 @@ const PARENT_ORIGIN = '__ABA_PARENT_ORIGIN__';
 const ID_ATTR = 'data-aba-id';
 const DRAG_THRESHOLD = 5; // pixels before a press becomes a drag
 
+// --- state: is edit mode on, what is hovered/selected, and the drag in progress
 let on = false;
 let hovered: HTMLElement | null = null;
 let selected: HTMLElement | null = null;
@@ -25,6 +30,7 @@ let drag: {
   drop?: { target: HTMLElement; before: boolean };
 } | null = null;
 
+// --- the outlines and drop marks drawn on the page while editing
 const style = document.createElement('style');
 style.textContent = `
 .__aba-on [${ID_ATTR}] { cursor: pointer; }
@@ -35,10 +41,14 @@ style.textContent = `
 .__aba-drop-after { box-shadow: 0 4px 0 0 #22c55e !important; }
 `;
 
+// --- helpers
+
+/** Sends a message to the ABA page (and only to its exact origin). */
 function send(message: Record<string, unknown>): void {
   window.parent.postMessage(message, PARENT_ORIGIN);
 }
 
+/** The element's data-aba-id, or null. */
 function idOf(el: Element | null): string | null {
   return el?.getAttribute(ID_ATTR) ?? null;
 }
@@ -49,12 +59,14 @@ function pick(node: EventTarget | null): HTMLElement | null {
   return (el?.closest(`[${ID_ATTR}]`) as HTMLElement | null) ?? null;
 }
 
+/** Moves the dashed hover outline to `el`. */
 function setHover(el: HTMLElement | null): void {
   hovered?.classList.remove('__aba-hover');
   hovered = el && el !== selected ? el : null;
   hovered?.classList.add('__aba-hover');
 }
 
+/** Selects `el` (solid outline) and tells ABA where it is, so the edit box can appear next to it. */
 function select(el: HTMLElement | null): void {
   selected?.classList.remove('__aba-selected');
   selected = el;
@@ -72,12 +84,14 @@ function select(el: HTMLElement | null): void {
   });
 }
 
+/** Removes the green "drop here" lines. */
 function clearDropMarks(): void {
   document.querySelectorAll('.__aba-drop-before, .__aba-drop-after').forEach((n) => {
     n.classList.remove('__aba-drop-before', '__aba-drop-after');
   });
 }
 
+/** Turns edit mode on or off; off clears every outline. */
 function setOn(value: boolean): void {
   on = value;
   document.documentElement.classList.toggle('__aba-on', on);
@@ -218,6 +232,7 @@ function sendRoute(): void {
 }
 window.addEventListener('hashchange', sendRoute);
 
+// --- start: add the styles and tell ABA the page is ready
 document.head.appendChild(style);
 send({ type: 'aba:ready' });
 sendRoute();

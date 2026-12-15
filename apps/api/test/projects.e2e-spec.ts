@@ -7,15 +7,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/configure-app.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
+import { configureApp } from '../src/app-setup.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { FRIENDLY } from '../src/runs/runs.service.js';
 import { FakeHermes } from './fake-hermes.js';
 
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Projects and runs (e2e)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let database: DatabaseService;
   let base: string;
   const hermes = new FakeHermes();
   const ws = mkdtempSync(path.join(tmpdir(), 'aba-ws-'));
@@ -66,13 +66,13 @@ describe('Projects and runs (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
     base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
-    prisma = app.get(PrismaService);
+    database = app.get(DatabaseService);
     owner = await login('owner');
     other = await login('other');
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
+    await database.user.deleteMany({ where: { username: { startsWith: 'e2e-' } } });
     await app.close();
     await hermes.stop();
     rmSync(ws, { recursive: true, force: true });
@@ -120,7 +120,7 @@ describe('Projects and runs (e2e)', () => {
       `Use the aba-generate-spa skill.\nWorkspace: /workspaces/${project.folder}\nRequest: A bakery page`,
     );
     expect(started.body.instructions).toBe(`Work only inside /workspaces/${project.folder}.`);
-    const row = await prisma.run.findUnique({ where: { id: runId } });
+    const row = await database.run.findUnique({ where: { id: runId } });
     expect(row).toMatchObject({ status: 'completed', prompt: 'A bakery page' });
     expect(row!.hermesRunId).toMatch(/^run_/);
 

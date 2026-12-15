@@ -1,3 +1,9 @@
+// =============================================================================
+// image-files.ts - the file work behind project images.
+// Images live in the project's images/ folder. The user's captions are kept
+// in .aba/images.json; stock photos that Hermes downloaded are listed in
+// .aba/stock.json. Nothing here checks who is logged in; images.service.ts does.
+// =============================================================================
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -15,6 +21,8 @@ export interface ProjectImage {
   stock: boolean; // fetched by Hermes from the free photo search
   size: number;
 }
+
+// ----- Checking an uploaded file -----
 
 /** The real type of an image, from its first bytes (never from its name or what the browser says). */
 export function sniffImage(data: Buffer): 'jpg' | 'png' | 'webp' | 'gif' | null {
@@ -43,10 +51,13 @@ export function imageBaseName(original: string): string {
   return base || 'image';
 }
 
+// ----- Where things are stored -----
+
 const imagesDir = (dir: string) => path.join(dir, 'images');
 const captionsFile = (dir: string) => path.join(dir, '.aba', 'images.json');
 const stockFile = (dir: string) => path.join(dir, '.aba', 'stock.json');
 
+/** Reads a JSON object from a file; a missing or broken file counts as {}. */
 async function readJson(file: string): Promise<Record<string, unknown>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
@@ -55,6 +66,8 @@ async function readJson(file: string): Promise<Record<string, unknown>> {
     return {};
   }
 }
+
+// ----- Captions and the image list -----
 
 /** The user's captions: { "shop-front.jpg": "our shop from the street" }. */
 export async function readCaptions(dir: string): Promise<Record<string, string>> {
@@ -65,6 +78,7 @@ export async function readCaptions(dir: string): Promise<Record<string, string>>
   return out;
 }
 
+/** Saves the user's captions to .aba/images.json. */
 export async function writeCaptions(dir: string, captions: Record<string, string>): Promise<void> {
   await mkdir(path.dirname(captionsFile(dir)), { recursive: true });
   await writeFile(captionsFile(dir), JSON.stringify(captions, null, 1) + '\n');
@@ -97,6 +111,8 @@ export async function listImages(dir: string): Promise<ProjectImage[]> {
   }
   return out.sort((a, b) => Number(a.stock) - Number(b.stock));
 }
+
+// ----- Used during a build -----
 
 /**
  * The lines added to a build request so Hermes knows which of the user's images exist.

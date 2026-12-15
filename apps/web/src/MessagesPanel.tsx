@@ -1,6 +1,10 @@
+// =============================================================================
+// MessagesPanel.tsx - the Messages panel: what visitors sent through the
+// contact forms of this project's site. Checks for new ones every 8 seconds.
+// =============================================================================
 import { useCallback, useEffect, useId, useState } from 'react'
-import { api, ApiError, type SiteMessage } from './api'
-import { formatDate } from './format'
+import { api, ApiError, type SiteMessage } from './server-requests'
+import { formatDate } from './format-date'
 
 /** What visitors sent through the contact forms of this project's preview. */
 export function MessagesPanel({ projectId }: { projectId: string }) {
@@ -8,6 +12,7 @@ export function MessagesPanel({ projectId }: { projectId: string }) {
   const [error, setError] = useState('')
   const id = useId()
 
+  /** Loads the messages from the API. */
   const load = useCallback(() => {
     api
       .messages(projectId)
@@ -25,6 +30,7 @@ export function MessagesPanel({ projectId }: { projectId: string }) {
     return () => window.clearInterval(timer)
   }, [load])
 
+  /** Deletes one message and removes it from the list. */
   async function remove(messageId: string) {
     try {
       await api.deleteMessage(projectId, messageId)
