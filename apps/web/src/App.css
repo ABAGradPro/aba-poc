@@ -1112,3 +1112,44 @@ label.btn-ghost.is-disabled {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* ----- Code panel (FR5): file tabs and a scrollable code box ----- */
+.code-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.code-tab {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.code-tab:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+.code-tab.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.code-view {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg, #0d0e12);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+}
+.code-view:focus-visible {
+  outline: 2px solid var(--accent-ring);
+}

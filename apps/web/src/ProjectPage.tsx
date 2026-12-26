@@ -1,7 +1,7 @@
 // =============================================================================
 // ProjectPage.tsx - the main screen for one project.
-// Left side: the prompt box ("Build it"), Images, Progress, Publish, History
-// and Messages panels. Right side: the live preview of the site in an iframe,
+// Left side: the prompt box ("Build it"), Images, Progress, Publish, History,
+// Code and Messages panels. Right side: the live preview of the site in an iframe,
 // with Edit mode (click an element to change it, drag to move, Alt-drag to nudge).
 // It follows every build/edit/publish run live and shows its progress.
 // =============================================================================
@@ -21,6 +21,7 @@ import {
 import { formatDate } from './format-date'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Pencil } from './icons'
 import { EditPopover, type Selection } from './EditPopover'
+import { CodePanel } from './CodePanel'
 import { HistoryPanel } from './HistoryPanel'
 import { ImagesPanel } from './ImagesPanel'
 import { MessagesPanel } from './MessagesPanel'
@@ -422,6 +423,8 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
                 setSteps((s) => [...s, { key: Date.now(), kind: 'info', text: `Restored: ${v.summary}. Saved as version ${v.number}.` }])
               }}
             />
+
+            <CodePanel projectId={project.id} versionSha={version?.commitSha ?? null} />
 
             <MessagesPanel projectId={project.id} />
           </div>
