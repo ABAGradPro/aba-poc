@@ -13,7 +13,7 @@
 ## Execution limits
 - Work only inside /workspaces/<folder>. Never read or write anywhere else, and never open another project's folder.
 - Never run git in the workspace: ABA commits every version itself.
-- Do not install software or packages (no apt, pip or npm), and do not start long-running servers.
+- Do not install software or packages (no apt, pip or npm), and do not start servers yourself (the aba-verify check starts and stops its own short test server).
 - The only network use allowed is what a skill's own scripts do (the free photo search in aba-generate-spa, and the publish and rollback skills).
 - A run is stopped after 10 minutes, so keep each job small: build, check once with aba-verify, fix what it reports, and finish.
 - If you are asked for extra permissions, the request is denied. Find a way that works inside these limits.
