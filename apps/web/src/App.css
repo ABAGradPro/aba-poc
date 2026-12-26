@@ -1153,3 +1153,18 @@ label.btn-ghost.is-disabled {
 .code-view:focus-visible {
   outline: 2px solid var(--accent-ring);
 }
+
+/* ----- Plan panel (FR17) ----- */
+.plan-panel {
+  border-color: #7c3aed;
+}
+
+.plan-text {
+  margin: 0;
+  padding: 14px 16px;
+  border-left: 3px solid #7c3aed;
+  border-radius: 0 10px 10px 0;
+  background: rgba(124, 58, 237, 0.08);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}

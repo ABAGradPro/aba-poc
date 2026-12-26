@@ -11,6 +11,7 @@ import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 type P = { id: string; name: string; folder: string };
 
@@ -83,6 +84,7 @@ describe('Project names, rename and delete (e2e)', () => {
   it('renames the project and its folder, keeping git history and the preview', async () => {
     const p = await create('Coffee shop');
     const { runId } = await (await req('POST', `/projects/${p.id}/runs`, owner, { prompt: 'A bakery page' })).json();
+    await approvePlan(base, owner, runId);
     await (await fetch(`${base}/api/runs/${runId}/events`, { headers: { Cookie: owner } })).text();
 
     const res = await req('PATCH', `/projects/${p.id}`, owner, { name: 'Amman Roastery' });

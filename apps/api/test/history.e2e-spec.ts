@@ -11,6 +11,7 @@ import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 type P = { id: string; folder: string };
 type V = { id: string; number: number; kind: string; summary: string; commitSha: string };
@@ -44,6 +45,7 @@ describe('Versions and undo (e2e)', () => {
     hermes.script = 'complete';
     const p: P = await (await req('POST', '/projects', owner, { name: 'History' })).json();
     const { runId } = await (await req('POST', `/projects/${p.id}/runs`, owner, { prompt: 'A bakery page' })).json();
+    await approvePlan(base, owner, runId);
     await (await fetch(`${base}/api/runs/${runId}/events`, { headers: { Cookie: owner } })).text();
     return p;
   }

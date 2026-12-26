@@ -17,3 +17,10 @@ export class StartRunDto {
   @Length(1, 4000)
   prompt: string;
 }
+
+/** POST /api/runs/:id/revise: what the user wants changed in the plan (FR17). */
+export class RevisePlanDto {
+  @IsString()
+  @Length(1, 2000)
+  changes: string;
+}

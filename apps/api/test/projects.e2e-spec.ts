@@ -10,7 +10,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app-setup.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FRIENDLY } from '../src/runs/runs.service.js';
-import { FakeHermes } from './fake-hermes.js';
+import { FAKE_PLAN, FakeHermes } from './fake-hermes.js';
 
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Projects and runs (e2e)', () => {
@@ -109,6 +109,11 @@ describe('Projects and runs (e2e)', () => {
     expect(Date.now() - t0).toBeLessThan(3000);
     const { runId } = await res.json();
 
+    // FR17: Hermes plans first and the run waits; approving it starts the build on the same run.
+    const planned = await collect(cookie, runId);
+    expect(planned.at(-1)).toMatchObject({ type: 'run.status', status: 'awaiting_approval' });
+    expect((await fetch(`${base}/api/runs/${runId}/approve`, post({}, cookie))).status).toBe(202);
+
     const events = await collect(cookie, runId);
     const types = events.map((e) => e.type);
     expect(types).toContain('run.started');
@@ -117,7 +122,7 @@ describe('Projects and runs (e2e)', () => {
 
     const started = hermes.calls.find((c) => c.path === '/v1/runs' && c.body.session_id === project.id)!;
     expect(started.body.input).toBe(
-      `Use the aba-generate-spa skill.\nWorkspace: /workspaces/${project.folder}\nRequest: A bakery page`,
+      `Use the aba-generate-spa skill.\nWorkspace: /workspaces/${project.folder}\nRequest: A bakery page\nApproved plan (follow it):\n${FAKE_PLAN}`,
     );
     expect(started.body.instructions).toBe(`Work only inside /workspaces/${project.folder}.`);
     const row = await database.run.findUnique({ where: { id: runId } });

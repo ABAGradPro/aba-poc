@@ -11,6 +11,9 @@ export const FAKE_PAGE =
   '<body><main data-aba-id="main"><h1 data-aba-id="title">Fake bakery</h1><p>Fresh bread</p></main>' +
   '<script src="app.js"></script></body></html>';
 
+/** What the fake answers to a planning request (FR17). */
+export const FAKE_PLAN = '1. Home page: a big title and a photo of fresh bread.\n2. Menu page with prices.\n3. Contact form.';
+
 /** A stand-in for the Hermes Runs API, so tests are fast, free and need no model. */
 export class FakeHermes {
   script: Script = 'complete';
@@ -25,6 +28,8 @@ export class FakeHermes {
   droplet = '';
   /** Every release per slug, oldest first, like /var/www/releases/<slug>/. */
   readonly releases = new Map<string, string[]>();
+  /** What the fake answers to a planning request ('' acts out a model that gives no plan). */
+  planReply = FAKE_PLAN;
   private output = 'Built it.';
 
   async start(): Promise<void> {
@@ -39,11 +44,14 @@ export class FakeHermes {
           return;
         }
         if (req.method === 'POST' && req.url === '/v1/runs') {
-          this.output = this.script === 'edit' ? this.editReply : 'Built it.';
-          this.release(String(body?.input ?? ''));
+          const input = String(body?.input ?? '');
+          // A planning request (FR17) only answers with a plan: it writes no files.
+          const planning = input.startsWith('Plan only');
+          this.output = planning ? this.planReply : this.script === 'edit' ? this.editReply : 'Built it.';
+          if (!planning) this.release(input);
           // Like Hermes, write into the folder named in the prompt ("Workspace: /workspaces/<folder>").
           const folder = /Workspace: \/workspaces\/([a-z0-9-]+)/.exec(String(body?.input ?? ''))?.[1];
-          if (this.workspaces && !['nopage', 'edit', 'release', 'verifyfail'].includes(this.script) && folder) {
+          if (this.workspaces && !planning && !['nopage', 'edit', 'release', 'verifyfail'].includes(this.script) && folder) {
             const dir = path.join(this.workspaces, folder);
             mkdirSync(dir, { recursive: true });
             writeFileSync(path.join(dir, 'index.html'), FAKE_PAGE);

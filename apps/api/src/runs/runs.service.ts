@@ -1,13 +1,16 @@
 // =============================================================================
 // runs.service.ts - every job ABA gives to Hermes, from start to finish.
 // There are four kinds of job: generate the app from a prompt, edit one
-// element, publish to the droplet, and roll back. Each one:
+// element, publish to the droplet, and roll back. Generating has two phases
+// (FR17): Hermes first proposes a plan ("awaiting_approval"); the user then
+// approves it (build), asks for changes (a new plan) or rejects it. Each job:
 //   1. saves a Run row (status "queued") and refuses if the project is busy,
 //   2. sends the task to Hermes and marks the run "running",
 //   3. forwards Hermes' live events to the browser,
 //   4. when Hermes finishes, checks the result itself and saves it
 //      (a new version, an edited element, or the live address),
-//   5. marks the run "completed", "failed" or "timeout" (10 minute limit).
+//   5. marks the run "completed", "failed" or "timeout" (10 minute limit per
+//      Hermes run; there is no limit while a plan waits for the user).
 // =============================================================================
 import {
   BadRequestException,
@@ -32,9 +35,19 @@ import { VersionsService, type VersionInfo } from '../versions/versions.service.
 
 // ----- Run states and events -----
 
-export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'timeout';
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'timeout'
+  | 'rejected';
+// Hermes is working: the project is busy and other jobs must wait.
 const ACTIVE: RunStatus[] = ['queued', 'running'];
-const FINAL = new Set<RunStatus>(['completed', 'failed', 'timeout']);
+// The live stream ends here. "awaiting_approval" ends this stream too: approving or
+// revising the plan starts a new Hermes run with a new stream for the same run id.
+const STREAM_END = new Set<RunStatus>(['awaiting_approval', 'completed', 'failed', 'timeout', 'rejected']);
 
 /** What the browser receives for each step of a run. */
 export interface RunEvent {
@@ -56,6 +69,8 @@ export const FRIENDLY = {
   noPage: 'The AI builder finished without making a page. Please try again with more detail.',
   badEdit: "The AI's answer could not be used, so nothing was changed. Please try again or describe the change differently.",
   notLive: 'The page could not be confirmed live on the server, so it was not marked as published.',
+  noPlan: 'The AI builder did not suggest a plan. Please try again with more detail.',
+  notWaiting: 'This plan is no longer waiting for your approval.',
 };
 
 // ----- What Hermes is asked to do (the text sent for each kind of job) -----
@@ -82,6 +97,39 @@ const RELEASE_INSTRUCTIONS =
 export function generationInput(folder: string, prompt: string, userImages = ''): string {
   const base = `Use the aba-generate-spa skill.\nWorkspace: ${hermesPath(folder)}\nRequest: ${prompt}`;
   return userImages ? `${base}\n${userImages}` : base;
+}
+
+/** What Hermes is asked to do to plan a build before writing anything (FR17). */
+export function planInput(
+  folder: string,
+  prompt: string,
+  userImages = '',
+  revision?: { plan: string; changes: string },
+): string {
+  const lines = [
+    'Plan only: do not build yet. Read the aba-generate-spa skill so the plan follows its rules.',
+    `Workspace: ${hermesPath(folder)}`,
+    `Request: ${prompt}`,
+  ];
+  if (userImages) lines.push(userImages);
+  if (revision) {
+    lines.push('', 'Your previous plan:', revision.plan, '', `The user asked for these changes: ${revision.changes}`);
+  }
+  lines.push(
+    '',
+    'Reply only with the plan, in plain language for a non-technical user, at most 12 short lines:',
+    'the pages and what each one shows, the colours and style, and what the buttons and forms do.',
+  );
+  return lines.join('\n');
+}
+
+// Extra rules for planning: look, but do not touch the workspace.
+const PLAN_INSTRUCTIONS =
+  'This is planning only. Do not create, change or delete any files and do not run the verify check. Reply only with the plan.';
+
+/** What Hermes is asked to do to build after the user approved the plan. */
+export function buildInput(folder: string, prompt: string, plan: string, userImages = ''): string {
+  return `${generationInput(folder, prompt, userImages)}\nApproved plan (follow it):\n${plan}`;
 }
 
 /** What Hermes is asked to do to change one element (guide, Step 9). */
@@ -115,6 +163,8 @@ interface Job {
   input: string;
   instructions: string;
   sessionId: string;
+  /** Shown when Hermes starts; the default is "The AI builder started working." */
+  startText?: string;
   /** Called once Hermes reports run.completed, with its full final answer. */
   finish: (runId: string, live: LiveRun, output: string, summary: string | undefined) => Promise<void>;
 }
@@ -160,16 +210,94 @@ export class RunsService implements OnModuleInit {
 
   // ----- Starting the four kinds of job -----
 
-  /** Build (or rebuild) the app from a prompt. Answers at once; Hermes runs in the background. */
+  /**
+   * Build (or rebuild) the app from a prompt. Hermes first proposes a plan (FR17); nothing is
+   * built until the user approves it. A new prompt replaces any plan still waiting.
+   * Answers at once; Hermes runs in the background.
+   */
   async start(userId: string, projectId: string, prompt: string): Promise<{ runId: string }> {
     const project = await this.projects.getOwned(userId, projectId);
     const userImages = await describeUserImages(hostPath(project.folder));
-    return this.launch(project, prompt, () => ({
-      input: generationInput(project.folder, prompt, userImages),
+    const started = await this.launch(project, prompt, (runId) => this.planJob(project, runId, prompt, userImages));
+    await this.database.run.updateMany({
+      where: { projectId: project.id, status: 'awaiting_approval', NOT: { id: started.runId } },
+      data: { status: 'rejected' },
+    });
+    return started;
+  }
+
+  // ----- Plan approval (FR17) -----
+
+  /** The plan waiting for the user's answer, if any (the GUI shows it again after a reload). */
+  async pendingPlan(
+    userId: string,
+    projectId: string,
+  ): Promise<{ pending: { runId: string; prompt: string; plan: string } | null }> {
+    const project = await this.projects.getOwned(userId, projectId);
+    const run = await this.database.run.findFirst({
+      where: { projectId: project.id, status: 'awaiting_approval' },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { pending: run ? { runId: run.id, prompt: run.prompt, plan: run.plan ?? '' } : null };
+  }
+
+  /** The user approved the plan: build the app following it. */
+  async approvePlan(userId: string, runId: string): Promise<{ runId: string }> {
+    const { run, project } = await this.waitingRun(userId, runId);
+    const userImages = await describeUserImages(hostPath(project.folder));
+    const plan = run.plan ?? '';
+    return this.resume(project, run.id, {
+      input: buildInput(project.folder, run.prompt, plan, userImages),
       instructions: `Work only inside ${hermesPath(project.folder)}.`,
       sessionId: project.id,
-      finish: (id, live, _output, summary) => this.finishGeneration(id, project, prompt, live, summary),
-    }));
+      startText: 'Plan approved. The AI builder started building.',
+      finish: (id, live, _output, summary) => this.finishGeneration(id, project, run.prompt, live, summary),
+    });
+  }
+
+  /** The user asked for changes: Hermes makes a new plan, which waits for approval again. */
+  async revisePlan(userId: string, runId: string, changes: string): Promise<{ runId: string }> {
+    const { run, project } = await this.waitingRun(userId, runId);
+    const userImages = await describeUserImages(hostPath(project.folder));
+    return this.resume(project, run.id, this.planJob(project, run.id, run.prompt, userImages, { plan: run.plan ?? '', changes }));
+  }
+
+  /** The user rejected the plan: nothing is built. */
+  async rejectPlan(userId: string, runId: string): Promise<{ status: RunStatus }> {
+    const { run } = await this.waitingRun(userId, runId);
+    const { count } = await this.database.run.updateMany({
+      where: { id: run.id, status: 'awaiting_approval' },
+      data: { status: 'rejected' },
+    });
+    if (count !== 1) throw new ConflictException(FRIENDLY.notWaiting);
+    return { status: 'rejected' };
+  }
+
+  /** The job that asks Hermes for a plan (first time, or revised with the user's changes). */
+  private planJob(
+    project: Project,
+    runId: string,
+    prompt: string,
+    userImages: string,
+    revision?: { plan: string; changes: string },
+  ): Job {
+    return {
+      input: planInput(project.folder, prompt, userImages, revision),
+      instructions: PLAN_INSTRUCTIONS,
+      sessionId: `${project.id}-plan-${runId}-${Date.now()}`, // a fresh conversation for each plan
+      startText: revision ? 'The AI builder is changing the plan…' : 'The AI builder is planning your app…',
+      finish: (id, live, output) => this.finishPlan(id, project, live, output),
+    };
+  }
+
+  /** The owner's run that is waiting for approval, with its project (404 for others, 409 if not waiting). */
+  private async waitingRun(userId: string, runId: string) {
+    if (!isUuid(runId)) throw new NotFoundException('Run not found');
+    const run = await this.database.run.findFirst({ where: { id: runId, project: { ownerId: userId } } });
+    if (!run) throw new NotFoundException('Run not found');
+    if (run.status !== 'awaiting_approval') throw new ConflictException(FRIENDLY.notWaiting);
+    const project = await this.projects.getOwned(userId, run.projectId);
+    return { run, project };
   }
 
   /** Change one element by prompt with the aba-edit-element skill (guide, Step 9). */
@@ -237,6 +365,14 @@ export class RunsService implements OnModuleInit {
     if (!run) throw new NotFoundException('Run not found');
     const live = this.live.get(run.id);
     if (live) return live.events.asObservable();
+    // Waiting for approval: send the plan again, so a browser that reconnects can show it.
+    if (run.status === 'awaiting_approval') {
+      return new Observable<RunEvent>((sub) => {
+        sub.next({ type: 'plan.ready', text: run.plan ?? '', at: Date.now() });
+        sub.next({ type: 'run.status', status: 'awaiting_approval', at: Date.now() });
+        sub.complete();
+      });
+    }
     // Finished before this API process started (or was cleaned up): send the final status.
     return new Observable<RunEvent>((sub) => {
       sub.next({ type: 'run.status', status: run.status as RunStatus, at: Date.now() });
@@ -262,14 +398,43 @@ export class RunsService implements OnModuleInit {
       const run = await this.database.run.create({
         data: { projectId: project.id, prompt, status: 'queued' },
       });
-      const live: LiveRun = { projectId: project.id, events: new ReplaySubject<RunEvent>(500) };
-      this.live.set(run.id, live);
-      this.emit(live, { type: 'run.status', status: 'queued', text: 'Waiting for the AI builder…' });
-      void this.follow(run.id, live, jobFor(run.id));
+      this.followNew(project, run.id, jobFor(run.id));
       return { runId: run.id };
     } finally {
       this.starting.delete(project.id);
     }
+  }
+
+  /**
+   * Continues a run that waits for approval with a new Hermes job (build or new plan).
+   * The status change is atomic, so a double click starts only one job (the other gets 409).
+   */
+  private async resume(project: Project, runId: string, job: Job): Promise<{ runId: string }> {
+    if (this.starting.has(project.id)) throw this.busy();
+    this.starting.add(project.id);
+    try {
+      const busy = await this.database.run.findFirst({
+        where: { projectId: project.id, status: { in: ACTIVE } },
+      });
+      if (busy) throw this.busy();
+      const { count } = await this.database.run.updateMany({
+        where: { id: runId, status: 'awaiting_approval' },
+        data: { status: 'queued' },
+      });
+      if (count !== 1) throw new ConflictException(FRIENDLY.notWaiting);
+      this.followNew(project, runId, job);
+      return { runId };
+    } finally {
+      this.starting.delete(project.id);
+    }
+  }
+
+  /** Opens a fresh live stream for the run and follows the Hermes job in the background. */
+  private followNew(project: Project, runId: string, job: Job): void {
+    const live: LiveRun = { projectId: project.id, events: new ReplaySubject<RunEvent>(500) };
+    this.live.set(runId, live);
+    this.emit(live, { type: 'run.status', status: 'queued', text: 'Waiting for the AI builder…' });
+    void this.follow(runId, live, job);
   }
 
   /** The "already being built" error. */
@@ -286,10 +451,13 @@ export class RunsService implements OnModuleInit {
   private async setStatus(runId: string, live: LiveRun, status: RunStatus, text?: string) {
     await this.database.run.update({ where: { id: runId }, data: { status } });
     this.emit(live, { type: 'run.status', status, text });
-    if (FINAL.has(status)) {
+    if (STREAM_END.has(status)) {
       live.events.complete();
-      // Keep it a little while so a browser that connects late still sees the history.
-      setTimeout(() => this.live.delete(runId), 10 * 60 * 1000).unref();
+      // Keep it a little while so a browser that connects late still sees the history
+      // (unless an approved or revised plan has opened a newer stream for this run).
+      setTimeout(() => {
+        if (this.live.get(runId) === live) this.live.delete(runId);
+      }, 10 * 60 * 1000).unref();
     }
   }
 
@@ -305,7 +473,7 @@ export class RunsService implements OnModuleInit {
       return;
     }
     await this.database.run.update({ where: { id: runId }, data: { hermesRunId, status: 'running' } });
-    this.emit(live, { type: 'run.status', status: 'running', text: 'The AI builder started working.' });
+    this.emit(live, { type: 'run.status', status: 'running', text: job.startText ?? 'The AI builder started working.' });
 
     // 2. Start the time limit: when it runs out, stop Hermes and stop listening.
     const abort = new AbortController();
@@ -339,6 +507,29 @@ export class RunsService implements OnModuleInit {
   }
 
   // ----- Finishing each kind of job -----
+
+  /**
+   * After a planning run: undo anything Hermes may have written, save the plan and wait for
+   * the user. The plan is sent once as "plan.ready" (the streamed text is only progress).
+   */
+  private async finishPlan(runId: string, project: Project, live: LiveRun, output: string) {
+    try {
+      const git = simpleGit(hostPath(project.folder));
+      await git.reset(['--hard', 'HEAD']);
+      await git.clean('f', ['-d']);
+      const plan = output.trim().slice(0, 4000);
+      if (!plan) {
+        await this.setStatus(runId, live, 'failed', FRIENDLY.noPlan);
+        return;
+      }
+      await this.database.run.update({ where: { id: runId }, data: { plan } });
+      this.emit(live, { type: 'plan.ready', text: plan });
+      await this.setStatus(runId, live, 'awaiting_approval', 'Your plan is ready. Approve it to start building.');
+    } catch (err) {
+      this.logger.error(`Run ${runId}: could not save the plan: ${String(err)}`);
+      await this.setStatus(runId, live, 'failed', FRIENDLY.failed);
+    }
+  }
 
   /** After a build: clean the HTML, commit and record the result as a new version, then report it. */
   private async finishGeneration(

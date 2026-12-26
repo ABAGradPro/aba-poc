@@ -69,7 +69,8 @@ model Run {
   project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   hermesRunId String?  // Hermes' own id for the run, set once Hermes accepts it
   prompt      String
-  status      String   // queued, running, completed, failed or timeout
+  status      String   // queued, running, awaiting_approval, completed, failed, timeout or rejected
+  plan        String?  // the plan Hermes proposed before building (FR17), shown to the user for approval
   createdAt   DateTime @default(now())
 
   @@index([projectId, createdAt])
