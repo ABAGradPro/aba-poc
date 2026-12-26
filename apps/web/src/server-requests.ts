@@ -53,6 +53,12 @@ export interface SiteMessage {
   createdAt: string
 }
 
+/** One generated file for the Code panel (GET /api/projects/:id/code/files). */
+export interface CodeFile {
+  name: string
+  content: string
+}
+
 // ----- Addresses -----
 
 /** The preview server: a different origin from this GUI, so generated code cannot reach the session. */
@@ -155,6 +161,10 @@ export const api = {
   publish: (projectId: string, slug: string) =>
     call<{ runId: string }>(`/projects/${projectId}/publish`, json({ slug })),
   rollback: (projectId: string) => call<{ runId: string }>(`/projects/${projectId}/rollback`, { method: 'POST' }),
+  // Code panel
+  codeFiles: (projectId: string) => call<CodeFile[]>(`/projects/${projectId}/code/files`),
+  /** Not a request: the address of the .zip, used as a download link. */
+  downloadUrl: (projectId: string) => `/api/projects/${projectId}/code/download`,
   // History panel
   restoreVersion: (projectId: string, versionId: string) =>
     call<Version>(`/projects/${projectId}/versions/${versionId}/restore`, { method: 'POST' }),
