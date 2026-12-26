@@ -12,7 +12,8 @@ import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FRIENDLY } from '../src/runs/runs.service.js';
-import { FakeHermes } from './fake-hermes.js';
+import { FAKE_PLAN, FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 // Needs the local PostgreSQL from infra/compose.yml: pnpm --filter api test:e2e
 describe('Generation, versions and preview (e2e)', () => {
@@ -32,6 +33,7 @@ describe('Generation, versions and preview (e2e)', () => {
   async function generate(prompt: string) {
     const project = await (await fetch(`${base}/api/projects`, json({ name: 'Bakery' }))).json();
     const { runId } = await (await fetch(`${base}/api/projects/${project.id}/runs`, json({ prompt }))).json();
+    await approvePlan(base, cookie, runId);
     const text = await (await fetch(`${base}/api/runs/${runId}/events`, { headers: { Cookie: cookie } })).text();
     const events = text
       .split('\n')
@@ -74,7 +76,7 @@ describe('Generation, versions and preview (e2e)', () => {
     const { project } = await generate('A bakery page');
     const call = hermes.calls.find((c) => c.path === '/v1/runs' && c.body.session_id === project.id)!;
     expect(call.body.input).toBe(
-      `Use the aba-generate-spa skill.\nWorkspace: /workspaces/${project.folder}\nRequest: A bakery page`,
+      `Use the aba-generate-spa skill.\nWorkspace: /workspaces/${project.folder}\nRequest: A bakery page\nApproved plan (follow it):\n${FAKE_PLAN}`,
     );
   });
 

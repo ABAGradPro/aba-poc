@@ -72,7 +72,21 @@ export const PUBLISH_BASE: string =
 // ----- Build progress -----
 
 /** Where a run (a job given to the AI builder) is up to. */
-export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'timeout'
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval' // the plan is ready and waits for the user (FR17)
+  | 'completed'
+  | 'failed'
+  | 'timeout'
+  | 'rejected'
+
+/** A plan from the AI builder that waits for the user's answer (FR17). */
+export interface PendingPlan {
+  runId: string
+  prompt: string
+  plan: string
+}
 
 /** One step of a run, as streamed by GET /api/runs/:id/events. */
 export interface RunEvent {
@@ -178,6 +192,11 @@ export const api = {
   // Building
   startRun: (projectId: string, prompt: string) =>
     call<{ runId: string }>(`/projects/${projectId}/runs`, json({ prompt })),
+  // Plan panel (FR17)
+  pendingPlan: (projectId: string) => call<{ pending: PendingPlan | null }>(`/projects/${projectId}/plan`),
+  approvePlan: (runId: string) => call<{ runId: string }>(`/runs/${runId}/approve`, { method: 'POST' }),
+  revisePlan: (runId: string, changes: string) => call<{ runId: string }>(`/runs/${runId}/revise`, json({ changes })),
+  rejectPlan: (runId: string) => call<{ status: RunStatus }>(`/runs/${runId}/reject`, { method: 'POST' }),
 
   /** Follows a run live. Returns a function that stops listening. */
   followRun(runId: string, onEvent: (e: RunEvent) => void, onEnd: () => void): () => void {

@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app-setup.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 type P = { id: string; folder: string; slug: string | null; liveUrl: string | null };
 
@@ -52,7 +53,10 @@ describe('Publish and roll back (e2e)', () => {
   async function built(): Promise<P> {
     hermes.script = 'complete';
     const p: P = await (await req('POST', '/projects', owner, { name: 'Shop' })).json();
-    await run(`/projects/${p.id}/runs`, { prompt: 'A bakery page' });
+    const res = await req('POST', `/projects/${p.id}/runs`, owner, { prompt: 'A bakery page' });
+    const { runId } = await res.json();
+    await approvePlan(base, owner, runId);
+    await events(runId);
     return p;
   }
   const live = async (slug: string) => {

@@ -1,7 +1,7 @@
 // =============================================================================
 // ProjectPage.tsx - the main screen for one project.
-// Left side: the prompt box ("Build it"), Images, Progress, Publish, History,
-// Code and Messages panels. Right side: the live preview of the site in an iframe,
+// Left side: the prompt box ("Build it"), the Plan to approve (FR17), Images,
+// Progress, Publish, History, Code and Messages panels. Right side: the live preview of the site in an iframe,
 // with Edit mode (click an element to change it, drag to move, Alt-drag to nudge).
 // It follows every build/edit/publish run live and shows its progress.
 // =============================================================================
@@ -25,6 +25,7 @@ import { CodePanel } from './CodePanel'
 import { HistoryPanel } from './HistoryPanel'
 import { ImagesPanel } from './ImagesPanel'
 import { MessagesPanel } from './MessagesPanel'
+import { PlanPanel } from './PlanPanel'
 import { PublishPanel } from './PublishPanel'
 import { ActionButtons, DeleteDialog, RenameForm } from './ProjectActions'
 import { TopBar } from './TopBar'
@@ -44,8 +45,8 @@ interface Step {
   kind: 'info' | 'tool' | 'message' | 'done' | 'error'
 }
 
-// A run in one of these states is over.
-const FINAL: RunStatus[] = ['completed', 'failed', 'timeout']
+// The live stream of a run ends in one of these states ("awaiting_approval": the plan waits for the user).
+const FINAL: RunStatus[] = ['awaiting_approval', 'completed', 'failed', 'timeout', 'rejected']
 
 /** Turns raw run events into short lines a non-technical user can follow. */
 function describe(e: RunEvent): Omit<Step, 'key'> | null {
@@ -53,6 +54,7 @@ function describe(e: RunEvent): Omit<Step, 'key'> | null {
     case 'run.status':
       // The reply itself is shown once, in the box below the list.
       if (e.status === 'completed') return { kind: 'done', text: 'Done ✓' }
+      if (e.status === 'awaiting_approval') return { kind: 'done', text: 'Your plan is ready. Check it above.' }
       if (e.status === 'failed' || e.status === 'timeout')
         return { kind: 'error', text: e.text ?? 'Something went wrong.' }
       return e.text ? { kind: 'info', text: e.text } : null
@@ -90,6 +92,9 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
   const [askImages, setAskImages] = useState(false)
   // The page of the site that is open in the preview ("#/about"), reported by edit mode.
   const [route, setRoute] = useState('')
+  // The plan waiting for the user's answer (FR17), and whether an answer is being sent.
+  const [plan, setPlan] = useState<{ runId: string; text: string } | null>(null)
+  const [planBusy, setPlanBusy] = useState(false)
   const pick = useRef<HTMLInputElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const stop = useRef<() => void>(() => undefined)
@@ -121,6 +126,14 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
       .catch(() => setImages([]))
   }, [project.id, version?.commitSha])
 
+  // A plan the user has not answered yet is shown again when the page opens.
+  useEffect(() => {
+    api
+      .pendingPlan(project.id)
+      .then(({ pending }) => setPlan(pending ? { runId: pending.runId, text: pending.plan } : null))
+      .catch(() => setPlan(null))
+  }, [project.id])
+
   // ----- Following a run -----
 
   /** Follows a run (a build, a prompt edit, a publish or a roll back) and shows its progress. */
@@ -135,6 +148,12 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
           return
         }
         if (ev.type === 'version.created' && ev.version) setVersion(ev.version)
+        // The plan is shown in the Plan panel, not as a reply.
+        if (ev.type === 'plan.ready') {
+          setPlan({ runId, text: ev.text ?? '' })
+          setMessage('')
+          return
+        }
         // If no text was streamed, use the final summary as the reply.
         if (ev.type === 'run.status' && ev.status === 'completed' && ev.text) {
           setMessage((m) => m || ev.text!)
@@ -198,15 +217,52 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
     void build()
   }
 
-  /** Starts a build run and follows it. */
+  /** Starts a build run (Hermes plans first) and follows it. A new prompt replaces a waiting plan. */
   async function build() {
     setAskImages(false)
     markAsked()
     resetProgress()
+    setPlan(null)
     try {
       follow((await api.startRun(project.id, prompt)).runId)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server.')
+    }
+  }
+
+  // ----- Answering the plan (FR17) -----
+
+  /** Approve and build, or ask for changes: both continue the same run, which we follow again. */
+  async function answerPlan(send: (runId: string) => Promise<{ runId: string }>) {
+    if (!plan) return
+    const waiting = plan
+    setPlanBusy(true)
+    resetProgress()
+    try {
+      const { runId } = await send(waiting.runId)
+      setPlan(null)
+      follow(runId)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reach the server.')
+    } finally {
+      setPlanBusy(false)
+    }
+  }
+
+  /** Reject: nothing is built. */
+  async function rejectPlan() {
+    if (!plan) return
+    setPlanBusy(true)
+    setError('')
+    try {
+      await api.rejectPlan(plan.runId)
+      setPlan(null)
+      setMessage('')
+      setSteps([{ key: Date.now(), kind: 'info', text: 'Plan rejected. Nothing was built.' }])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reach the server.')
+    } finally {
+      setPlanBusy(false)
     }
   }
 
@@ -369,11 +425,21 @@ export function ProjectPage({ user, project, onLogout, onBack, onRenamed }: Prop
               )}
               <div>
                 <button type="submit" className="btn-primary" disabled={running}>
-                  {running ? 'Building…' : 'Build it'}
+                  {running ? 'Working…' : 'Build it'}
                   {!running && <ArrowRight size={16} />}
                 </button>
               </div>
             </form>
+
+            {plan && (
+              <PlanPanel
+                plan={plan.text}
+                disabled={running || editBusy || planBusy}
+                onApprove={() => void answerPlan((runId) => api.approvePlan(runId))}
+                onRevise={(changes) => void answerPlan((runId) => api.revisePlan(runId, changes))}
+                onReject={() => void rejectPlan()}
+              />
+            )}
 
             <ImagesPanel
               projectId={project.id}

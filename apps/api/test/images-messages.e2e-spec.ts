@@ -10,7 +10,8 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app-setup.js';
 import { PreviewServer } from '../src/preview/preview.server.js';
 import { DatabaseService } from '../src/database/database.service.js';
-import { FakeHermes } from './fake-hermes.js';
+import { FAKE_PLAN, FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
 
@@ -107,6 +108,7 @@ describe('Images and contact messages (e2e)', () => {
 
     hermes.script = 'complete';
     const { runId } = await (await fetch(`${base}/api/projects/${project.id}/runs`, json({ prompt: 'A cafe site' }))).json();
+    await approvePlan(base, cookie, runId);
     await (await fetch(`${base}/api/runs/${runId}/events`, { headers: { Cookie: cookie } })).text();
     const call = hermes.calls.find((c) => c.path === '/v1/runs' && c.body.session_id === project.id)!;
     expect(call.body.input).toBe(
@@ -117,8 +119,13 @@ describe('Images and contact messages (e2e)', () => {
         'User images (already in the workspace; use them first, exactly at these paths):',
         '- images/our-shop-front-1-2.png: no description given',
         '- images/our-shop-front-1.png: our shop from the street',
+        'Approved plan (follow it):',
+        FAKE_PLAN,
       ].join('\n'),
     );
+    // The plan was made with the same image list, and the images survived the planning run.
+    const planCall = hermes.calls.find((c) => c.path === '/v1/runs' && c.body.input.startsWith('Plan only'))!;
+    expect(planCall.body.input).toContain('- images/our-shop-front-1.png: our shop from the street');
   });
 
   it('changes a description and removes an image; a path outside images/ is not found', async () => {

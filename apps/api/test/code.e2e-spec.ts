@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app-setup.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { FakeHermes } from './fake-hermes.js';
+import { approvePlan } from './plan-helper.js';
 
 type P = { id: string; folder: string };
 
@@ -41,6 +42,7 @@ describe('View and download the code (e2e)', () => {
     hermes.script = 'complete';
     const p = await create();
     const { runId } = await (await req('POST', `/projects/${p.id}/runs`, owner, { prompt: 'A bakery page' })).json();
+    await approvePlan(base, owner, runId);
     await (await fetch(`${base}/api/runs/${runId}/events`, { headers: { Cookie: owner } })).text();
     return p;
   }
